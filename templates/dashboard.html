@@ -318,6 +318,12 @@
   {% if collocations_uploaded_filename %}
   <p>Uploaded file: {{ collocations_uploaded_filename }}</p>
   {% endif %}
+
+  {% if has_current_results %}
+  <form action="/clear-results" method="post">
+    <button type="submit">Clear current results</button>
+  </form>
+  {% endif %}
   </section>
 
   {% if collocations_uploaded_filename %}
@@ -601,6 +607,12 @@
       <button type="submit">Analyze</button>
     </div>
   </form>
+
+  {% if has_current_results %}
+  <form action="/clear-results" method="post">
+    <button type="submit">Clear current results</button>
+  </form>
+  {% endif %}
 
   {% if result %}
   <h2>Results</h2>
