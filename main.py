@@ -67,6 +67,7 @@ WANIKANI_API_TOKEN = getenv("WANIKANI_API_TOKEN", "")
 WANIKANI_API_REVISION = getenv("WANIKANI_API_REVISION", "20170710")
 WANIKANI_SUBJECTS_URL = "https://api.wanikani.com/v2/subjects"
 SESSION_STATE_BY_ID = {}
+VALIDATION_DETAIL_ROW_LIMIT = 100
 
 REQUIRED_HEADERS = ["characters", "subject_type", "current_level", "new_level"]
 ALLOWED_SUBJECT_TYPES = {"vocabulary", "kanji", "radical"}
@@ -1927,6 +1928,10 @@ def build_dashboard_context(request, sync_message=None, sync_error=None, active_
         "collocations_headers": [],
         "collocations_missing_headers": [],
         "collocations_validated_rows": [],
+        "collocations_total_row_count": 0,
+        "collocations_valid_row_count": 0,
+        "collocations_validation_detail_limit": VALIDATION_DETAIL_ROW_LIMIT,
+        "collocations_validation_omitted_count": 0,
         "collocations_blocking_error_count": 0,
         "collocation_error": None,
         "collocation_results": [],
@@ -1984,13 +1989,25 @@ def build_dashboard_context(request, sync_message=None, sync_error=None, active_
         validation = collocation_state["validation"]
         collocation_error = None
         collocation_results = []
+        collocation_rows = validation["rows"]
+        collocation_total_row_count = len(collocation_rows)
+        collocation_valid_row_count = sum(
+            1
+            for row in collocation_rows
+            if row.get("status") == "ok"
+        )
+        collocation_visible_rows = collocation_rows[:VALIDATION_DETAIL_ROW_LIMIT]
+        collocation_omitted_count = max(
+            0,
+            collocation_total_row_count - len(collocation_visible_rows),
+        )
 
         if not movement_collocation_candidates:
             collocation_error = "Upload a level change CSV first, then upload the collocations CSV."
         else:
             collocation_results = sort_results_for_display(
                 run_collocation_analysis(
-                    validation["rows"],
+                    collocation_rows,
                     movement_collocation_candidates,
                     movement_level_map,
                 )
@@ -2000,7 +2017,10 @@ def build_dashboard_context(request, sync_message=None, sync_error=None, active_
             "collocations_uploaded_filename": collocation_state["filename"],
             "collocations_headers": validation["headers"],
             "collocations_missing_headers": validation["missing_headers"],
-            "collocations_validated_rows": validation["rows"],
+            "collocations_validated_rows": collocation_visible_rows,
+            "collocations_total_row_count": collocation_total_row_count,
+            "collocations_valid_row_count": collocation_valid_row_count,
+            "collocations_validation_omitted_count": collocation_omitted_count,
             "collocations_blocking_error_count": validation["blocking_error_count"],
             "collocation_error": collocation_error,
             "collocation_results": collocation_results,
