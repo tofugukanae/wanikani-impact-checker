@@ -80,6 +80,20 @@ HEADER_ALIASES = {
     "new_level": ["new_level", "新-Level", "new level"],
 }
 
+
+def elapsed_ms(start):
+    return (time.perf_counter() - start) * 1000
+
+
+def log_timing(label, start, **details):
+    detail_text = " ".join(
+        f"{key}={value}"
+        for key, value in details.items()
+        if value is not None
+    )
+    suffix = f" {detail_text}" if detail_text else ""
+    print(f"[timing] {label}: {elapsed_ms(start):.1f}ms{suffix}", flush=True)
+
 tokenizer_obj = dictionary.Dictionary().create()
 tokenizer_mode = sudachi_tokenizer.Tokenizer.SplitMode.C
 
@@ -184,9 +198,19 @@ def get_visible_subject_by_characters(db, characters, subject_type):
 
 
 def validate_csv_text(text: str):
+    parse_start = time.perf_counter()
     reader = csv.DictReader(StringIO(text))
     headers = reader.fieldnames or []
+    parsed_rows = list(reader)
+    log_timing(
+        "CSV parsing time",
+        parse_start,
+        csv_type="movement",
+        rows=len(parsed_rows),
+        headers=len(headers),
+    )
 
+    validation_start = time.perf_counter()
     header_map = {}
     missing_headers = []
 
@@ -203,6 +227,13 @@ def validate_csv_text(text: str):
     db = SessionLocal()
 
     if missing_headers:
+        log_timing(
+            "validation time",
+            validation_start,
+            csv_type="movement",
+            rows=0,
+            blocking_errors=1,
+        )
         return {
             "headers": headers,
             "missing_headers": missing_headers,
@@ -211,7 +242,7 @@ def validate_csv_text(text: str):
         }
 
     try:
-        for index, row in enumerate(reader, start=2):
+        for index, row in enumerate(parsed_rows, start=2):
             status = "ok"
             message = ""
 
@@ -317,12 +348,20 @@ def validate_csv_text(text: str):
                 }
             )
 
-        return {
+        result = {
             "headers": headers,
             "missing_headers": [],
             "rows": rows,
             "blocking_error_count": blocking_error_count,
         }
+        log_timing(
+            "validation time",
+            validation_start,
+            csv_type="movement",
+            rows=len(rows),
+            blocking_errors=blocking_error_count,
+        )
+        return result
     finally:
         db.close()
 
@@ -1533,8 +1572,19 @@ def parse_level(raw_value):
 
 
 def validate_collocations_csv_text(text: str):
+    parse_start = time.perf_counter()
     reader = csv.DictReader(StringIO(text))
     headers = reader.fieldnames or []
+    parsed_rows = list(reader)
+    log_timing(
+        "CSV parsing time",
+        parse_start,
+        csv_type="collocations",
+        rows=len(parsed_rows),
+        headers=len(headers),
+    )
+
+    validation_start = time.perf_counter()
     has_subject_ref = "subject_id" in headers
     has_japanese = "japanese" in headers
     has_english = "english" in headers
@@ -1554,6 +1604,13 @@ def validate_collocations_csv_text(text: str):
     db = SessionLocal()
 
     if missing_headers:
+        log_timing(
+            "validation time",
+            validation_start,
+            csv_type="collocations",
+            rows=0,
+            blocking_errors=1,
+        )
         return {
             "headers": headers,
             "missing_headers": missing_headers,
@@ -1562,7 +1619,7 @@ def validate_collocations_csv_text(text: str):
         }
 
     try:
-        for index, row in enumerate(reader, start=2):
+        for index, row in enumerate(parsed_rows, start=2):
             status = "ok"
             message = ""
             subject_id_raw = pick_row_value(row, "subject_id")
@@ -1614,12 +1671,20 @@ def validate_collocations_csv_text(text: str):
                 }
             )
 
-        return {
+        result = {
             "headers": headers,
             "missing_headers": [],
             "rows": rows,
             "blocking_error_count": blocking_error_count,
         }
+        log_timing(
+            "validation time",
+            validation_start,
+            csv_type="collocations",
+            rows=len(rows),
+            blocking_errors=blocking_error_count,
+        )
+        return result
     finally:
         db.close()
 
@@ -1956,11 +2021,27 @@ def build_dashboard_context(request, sync_message=None, sync_error=None, active_
         support_candidates = get_support_candidates(validation["rows"])
         movement_candidates = get_support_candidates(validation["rows"])
         movement_level_map = build_movement_level_map(movement_candidates)
+
+        context_analysis_start = time.perf_counter()
         analysis_results = sort_results_for_display(
             run_basic_analysis(analysis_candidates, movement_level_map)
         )
+        log_timing(
+            "context sentence analysis time",
+            context_analysis_start,
+            candidates=len(analysis_candidates),
+            results=len(analysis_results),
+        )
+
+        support_analysis_start = time.perf_counter()
         support_results = sort_results_for_display(
             run_support_content_analysis(support_candidates, movement_level_map)
+        )
+        log_timing(
+            "support content analysis time",
+            support_analysis_start,
+            candidates=len(support_candidates),
+            results=len(support_results),
         )
 
         context.update({
@@ -1988,12 +2069,20 @@ def build_dashboard_context(request, sync_message=None, sync_error=None, active_
         if not movement_collocation_candidates:
             collocation_error = "Upload a level change CSV first, then upload the collocations CSV."
         else:
+            collocation_analysis_start = time.perf_counter()
             collocation_results = sort_results_for_display(
                 run_collocation_analysis(
                     validation["rows"],
                     movement_collocation_candidates,
                     movement_level_map,
                 )
+            )
+            log_timing(
+                "collocation analysis time",
+                collocation_analysis_start,
+                candidates=len(movement_collocation_candidates),
+                rows=len(validation["rows"]),
+                results=len(collocation_results),
             )
 
         context.update({
@@ -2008,6 +2097,22 @@ def build_dashboard_context(request, sync_message=None, sync_error=None, active_
         })
 
     return context
+
+
+def render_dashboard_response(request, route_name, context=None, **context_kwargs):
+    render_start = time.perf_counter()
+
+    if context is None:
+        context = build_dashboard_context(request, **context_kwargs)
+
+    response = templates.TemplateResponse("dashboard.html", context)
+    log_timing(
+        "dashboard render time",
+        render_start,
+        route=route_name,
+        active_tab=context.get("active_tab"),
+    )
+    return response
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -2045,10 +2150,7 @@ async def dashboard(request: Request):
     if not is_logged_in(request):
         return RedirectResponse(url="/", status_code=303)
 
-    return templates.TemplateResponse(
-        "dashboard.html",
-        build_dashboard_context(request),
-    )
+    return render_dashboard_response(request, "GET /dashboard")
 
 
 @app.get("/content-checker", response_class=HTMLResponse)
@@ -2056,9 +2158,10 @@ async def content_checker(request: Request):
     if not is_logged_in(request):
         return RedirectResponse(url="/", status_code=303)
 
-    return templates.TemplateResponse(
-        "dashboard.html",
-        build_dashboard_context(request, active_tab="sentence"),
+    return render_dashboard_response(
+        request,
+        "GET /content-checker",
+        active_tab="sentence",
     )
 
 
@@ -2072,15 +2175,18 @@ async def analyze_content_checker(request: Request, input_text: str = Form("")):
     content_checker_state["input_text"] = input_text
     content_checker_state["result"] = result
 
-    return templates.TemplateResponse(
-        "dashboard.html",
-        build_dashboard_context(request, active_tab="sentence"),
+    return render_dashboard_response(
+        request,
+        "POST /content-checker/analyze",
+        active_tab="sentence",
     )
 
 
 # UI handler for collocation CSV upload
 @app.post("/upload-collocations-ui", response_class=HTMLResponse)
 async def upload_collocations_ui(request: Request, file: UploadFile = File(...)):
+    upload_start = time.perf_counter()
+
     if not is_logged_in(request):
         return RedirectResponse(url="/", status_code=303)
 
@@ -2092,14 +2198,20 @@ async def upload_collocations_ui(request: Request, file: UploadFile = File(...))
         "validation": validation,
     }
 
-    return templates.TemplateResponse(
-        "dashboard.html",
-        build_dashboard_context(request),
+    response = render_dashboard_response(request, "POST /upload-collocations-ui")
+    log_timing(
+        "total upload request time",
+        upload_start,
+        route="POST /upload-collocations-ui",
+        filename=file.filename,
     )
+    return response
 
 
 @app.post("/upload", response_class=HTMLResponse)
 async def upload_csv(request: Request, file: UploadFile = File(...)):
+    upload_start = time.perf_counter()
+
     if not is_logged_in(request):
         return RedirectResponse(url="/", status_code=303)
 
@@ -2123,10 +2235,14 @@ async def upload_csv(request: Request, file: UploadFile = File(...)):
 
     request.session["latest_export_filename"] = export_filename
 
-    return templates.TemplateResponse(
-        "dashboard.html",
-        context,
+    response = render_dashboard_response(request, "POST /upload", context=context)
+    log_timing(
+        "total upload request time",
+        upload_start,
+        route="POST /upload",
+        filename=file.filename,
     )
+    return response
 
 
 @app.post("/clear-results")
@@ -2160,13 +2276,11 @@ async def sync_subjects(request: Request):
         sync_message = None
         sync_error = str(e)
 
-    return templates.TemplateResponse(
-        "dashboard.html",
-        build_dashboard_context(
-            request,
-            sync_message=sync_message,
-            sync_error=sync_error,
-        ),
+    return render_dashboard_response(
+        request,
+        "POST /sync-subjects",
+        sync_message=sync_message,
+        sync_error=sync_error,
     )
 
 
