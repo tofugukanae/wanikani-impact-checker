@@ -67,6 +67,7 @@ WANIKANI_API_TOKEN = getenv("WANIKANI_API_TOKEN", "")
 WANIKANI_API_REVISION = getenv("WANIKANI_API_REVISION", "20170710")
 WANIKANI_SUBJECTS_URL = "https://api.wanikani.com/v2/subjects"
 SESSION_STATE_BY_ID = {}
+VALIDATION_DETAIL_ROW_LIMIT = 100
 
 REQUIRED_HEADERS = ["characters", "subject_type", "current_level", "new_level"]
 ALLOWED_SUBJECT_TYPES = {"vocabulary", "kanji", "radical"}
@@ -1600,8 +1601,10 @@ def validate_collocations_csv_text(text: str):
         missing_headers.append("english")
 
     rows = []
+    collocations_by_subject_id = {}
     blocking_error_count = 0
-    db = SessionLocal()
+    total_row_count = 0
+    valid_row_count = 0
 
     if missing_headers:
         log_timing(
@@ -1615,54 +1618,65 @@ def validate_collocations_csv_text(text: str):
             "headers": headers,
             "missing_headers": missing_headers,
             "rows": [],
+            "collocations_by_subject_id": {},
+            "total_row_count": 0,
+            "valid_row_count": 0,
             "blocking_error_count": 1,
         }
 
-    try:
-        for index, row in enumerate(parsed_rows, start=2):
-            status = "ok"
-            message = ""
-            subject_id_raw = pick_row_value(row, "subject_id")
-            japanese = pick_row_value(row, "japanese")
-            english = pick_row_value(row, "english")
-            pattern_of_use = pick_row_value(row, "pattern_of_use")
-            collocation_id = pick_row_value(row, "id")
-            subject_id = None
-            subject_level = None
-            subject_characters = ""
+    for index, row in enumerate(parsed_rows, start=2):
+        total_row_count += 1
+        status = "ok"
+        message = ""
+        subject_id_raw = pick_row_value(row, "subject_id")
+        japanese = pick_row_value(row, "japanese")
+        english = pick_row_value(row, "english")
+        pattern_of_use = pick_row_value(row, "pattern_of_use")
+        collocation_id = pick_row_value(row, "id")
+        subject_id = None
 
-            if not subject_id_raw or not japanese:
-                status = "missing_field"
-                message = "subject_id and japanese are required."
-            else:
-                subject_id, subject, status, message = resolve_collocation_subject(
-                    db,
-                    subject_id_raw,
-                    "",
-                    "",
-                )
+        if not subject_id_raw or not japanese:
+            status = "missing_field"
+            message = "subject_id and japanese are required."
+        else:
+            try:
+                subject_id = int(subject_id_raw)
+            except ValueError:
+                status = "invalid_subject_id"
+                message = "subject_id must be an integer."
 
-            if status == "ok":
-                subject_level = subject.level
-                subject_characters = subject.characters or ""
+        if status == "ok":
+            valid_row_count += 1
+            collocations_by_subject_id.setdefault(subject_id, []).append(
+                {
+                    "line_number": index,
+                    "collocation_id": collocation_id,
+                    "subject_id": subject_id,
+                    "subject_id_raw": subject_id_raw,
+                    "pattern_of_use": pattern_of_use,
+                    "japanese": japanese,
+                    "english": english,
+                }
+            )
 
-            if status in {"missing_field", "invalid_subject_id", "invalid_level", "not_found"}:
-                blocking_error_count += 1
+        if status in {"missing_field", "invalid_subject_id"}:
+            blocking_error_count += 1
 
+        if len(rows) < VALIDATION_DETAIL_ROW_LIMIT:
             rows.append(
                 {
                     "line_number": index,
                     "collocation_id": collocation_id,
                     "subject_id": subject_id,
                     "subject_id_raw": subject_id_raw,
-                    "used_in_item": subject_characters,
-                    "used_in_level_raw": subject_level,
+                    "used_in_item": "",
+                    "used_in_level_raw": "",
                     "changed_item": "",
                     "changed_subject_id": None,
                     "old_level": "",
                     "new_level": "",
-                    "subject_characters": subject_characters,
-                    "subject_level": subject_level,
+                    "subject_characters": "",
+                    "subject_level": "",
                     "pattern_of_use": pattern_of_use,
                     "japanese": japanese,
                     "english": english,
@@ -1671,23 +1685,23 @@ def validate_collocations_csv_text(text: str):
                 }
             )
 
-        result = {
-            "headers": headers,
-            "missing_headers": [],
-            "rows": rows,
-            "blocking_error_count": blocking_error_count,
-        }
-        log_timing(
-            "validation time",
-            validation_start,
-            csv_type="collocations",
-            rows=len(rows),
-            blocking_errors=blocking_error_count,
-        )
-        return result
-    finally:
-        db.close()
-
+    result = {
+        "headers": headers,
+        "missing_headers": [],
+        "rows": rows,
+        "collocations_by_subject_id": collocations_by_subject_id,
+        "total_row_count": total_row_count,
+        "valid_row_count": valid_row_count,
+        "blocking_error_count": blocking_error_count,
+    }
+    log_timing(
+        "validation time",
+        validation_start,
+        csv_type="collocations",
+        rows=total_row_count,
+        blocking_errors=blocking_error_count,
+    )
+    return result
 
 def collocation_matches_subject(
     collocation_ja: str,
@@ -1719,36 +1733,171 @@ def collocation_matches_subject(
     return None
 
 
-def run_collocation_analysis(validated_rows, movement_candidates, movement_level_map):
+def get_cached_collocation_token_sets(collocation_ja, token_cache):
+    cached = token_cache.get(collocation_ja)
+
+    if cached is not None:
+        return cached
+
+    tokens = tokenize_japanese(collocation_ja)
+    token_sets = (
+        {token.surface() for token in tokens},
+        {token.dictionary_form() for token in tokens},
+    )
+    token_cache[collocation_ja] = token_sets
+
+    return token_sets
+
+
+def collocation_matches_candidate(
+    collocation_ja,
+    candidate_info,
+    vocabulary_subjects,
+    token_cache,
+):
+    candidate_subject = candidate_info["candidate_subject"]
+    subject_type = candidate_info["subject_type"]
+    changed_characters = candidate_info["changed_characters"]
+
+    if not changed_characters:
+        return None
+
+    if candidate_subject and subject_type == "vocabulary":
+        characters = candidate_subject.characters or ""
+
+        if not characters:
+            return None
+
+        if characters in collocation_ja:
+            if sentence_has_longer_competing_match(
+                collocation_ja,
+                characters,
+                vocabulary_subjects,
+            ):
+                return None
+            return "exact_substring_longest"
+
+        token_surfaces, token_dictionary_forms = get_cached_collocation_token_sets(
+            collocation_ja,
+            token_cache,
+        )
+
+        if characters in token_surfaces:
+            return "sudachi_surface"
+
+        if characters in token_dictionary_forms:
+            return "sudachi_dictionary_form"
+
+        return None
+
+    if subject_type == "kanji":
+        if changed_characters in collocation_ja:
+            return "exact_substring"
+        return None
+
+    if changed_characters in collocation_ja:
+        if sentence_has_longer_competing_match(
+            collocation_ja,
+            changed_characters,
+            vocabulary_subjects,
+        ):
+            return None
+        return "exact_substring_longest"
+
+    token_surfaces, token_dictionary_forms = get_cached_collocation_token_sets(
+        collocation_ja,
+        token_cache,
+    )
+
+    if changed_characters in token_surfaces:
+        return "sudachi_surface"
+
+    if changed_characters in token_dictionary_forms:
+        return "sudachi_dictionary_form"
+
+    return None
+
+
+def run_collocation_analysis(collocations_by_subject_id, movement_candidates, movement_level_map):
     db = SessionLocal()
     results = []
     vocabulary_match_keys = set()
+    token_cache = {}
 
     try:
         vocabulary_subjects = visible_subjects(
             db.query(Subject).filter(Subject.subject_type == "vocabulary").all()
         )
-        prioritized_candidates = sort_candidates_by_match_priority(movement_candidates)
+        subject_ids = list(collocations_by_subject_id.keys())
+        used_in_subjects = {}
 
-        for row in validated_rows:
-            if row["status"] != "ok" or row["subject_level"] is None:
+        if subject_ids:
+            used_in_subjects = {
+                subject.subject_id: subject
+                for subject in visible_subjects(
+                    db.query(Subject).filter(Subject.subject_id.in_(subject_ids)).all()
+                )
+            }
+
+        prioritized_candidates = sort_candidates_by_match_priority(movement_candidates)
+        changed_subject_ids = [
+            candidate.get("resolved_subject_id")
+            for candidate in prioritized_candidates
+            if candidate.get("resolved_subject_id")
+        ]
+        changed_subjects = {}
+
+        if changed_subject_ids:
+            changed_subjects = {
+                subject.subject_id: subject
+                for subject in visible_subjects(
+                    db.query(Subject).filter(Subject.subject_id.in_(changed_subject_ids)).all()
+                )
+            }
+
+        candidate_infos = []
+
+        for candidate in prioritized_candidates:
+            old_level, new_level = get_candidate_display_levels(candidate)
+            changed_subject_id = candidate.get("resolved_subject_id")
+            candidate_subject = (
+                changed_subjects.get(changed_subject_id)
+                if changed_subject_id
+                else None
+            )
+            changed_characters = (
+                candidate_subject.characters
+                if candidate_subject and candidate_subject.characters
+                else candidate["characters"]
+            )
+            wk_parts_of_speech = extract_parts_of_speech(candidate_subject) if candidate_subject else []
+
+            candidate_infos.append(
+                {
+                    "candidate": candidate,
+                    "old_level": old_level,
+                    "new_level": new_level,
+                    "row_type": candidate.get("row_type", "movement"),
+                    "changed_subject_id": changed_subject_id,
+                    "candidate_subject": candidate_subject,
+                    "changed_characters": changed_characters,
+                    "subject_type": candidate["subject_type"],
+                    "wk_parts_of_speech": wk_parts_of_speech,
+                }
+            )
+
+        for used_in_subject_id, rows in collocations_by_subject_id.items():
+            subject = used_in_subjects.get(used_in_subject_id)
+
+            if not subject:
                 continue
 
-            used_in_subject_id = row["subject_id"]
-            used_in_level = int(row["subject_level"])
-            collocation_ja = row["japanese"]
-            tokens = tokenize_japanese(collocation_ja)
-            token_surfaces = {token.surface() for token in tokens}
-            token_dictionary_forms = {token.dictionary_form() for token in tokens}
+            used_in_level = int(subject.level)
+            eligible_candidate_infos = []
 
-            for candidate in prioritized_candidates:
-                old_level, new_level = get_candidate_display_levels(candidate)
-                row_type = candidate.get("row_type", "movement")
-                candidate_subject = None
-                changed_subject_id = candidate.get("resolved_subject_id")
-
-                if changed_subject_id:
-                    candidate_subject = get_visible_subject_by_id(db, changed_subject_id)
+            for candidate_info in candidate_infos:
+                candidate = candidate_info["candidate"]
+                changed_subject_id = candidate_info["changed_subject_id"]
 
                 if changed_subject_id and changed_subject_id == used_in_subject_id:
                     continue
@@ -1763,91 +1912,92 @@ def run_collocation_analysis(validated_rows, movement_candidates, movement_level
                 if not result_type:
                     continue
 
-                if candidate_subject and candidate["subject_type"] == "vocabulary":
-                    match_method = collocation_matches_subject(
-                        collocation_ja,
-                        candidate_subject,
-                        vocabulary_subjects,
-                        token_surfaces,
-                        token_dictionary_forms,
-                    )
-                else:
-                    match_method = text_matches_candidate(
-                        collocation_ja,
-                        candidate["characters"],
-                        candidate["subject_type"],
-                        vocabulary_subjects,
-                    )
-
-                if not match_method:
-                    continue
-
-                changed_characters = (
-                    candidate_subject.characters
-                    if candidate_subject and candidate_subject.characters
-                    else candidate["characters"]
-                )
-                match_key = (
-                    "collocation",
-                    row["collocation_id"] or row["line_number"],
-                    used_in_subject_id,
-                    changed_characters,
-                )
-
-                if should_skip_kanji_fallback(candidate, match_key, vocabulary_match_keys):
-                    continue
-
-                remember_vocabulary_match(candidate, match_key, vocabulary_match_keys)
-
-                wk_parts_of_speech = extract_parts_of_speech(candidate_subject) if candidate_subject else []
-                confidence, review_note = get_confidence_and_note(
-                    match_method,
-                    changed_characters,
-                    wk_parts_of_speech,
-                )
-
-                highlighted_ja = highlight_sentence_ja(
-                    collocation_ja,
-                    changed_characters,
-                    match_method,
-                )
-                notion_ja = build_notion_highlighted_sentence(
-                    collocation_ja,
-                    changed_characters,
-                    match_method,
-                )
-
-                results.append(
+                eligible_candidate_infos.append(
                     {
-                        "changed_subject_id": changed_subject_id,
-                        "changed_characters": changed_characters,
-                        "changed_item_display": (
-                            f"{changed_characters} (new → {new_level})"
-                            if row_type == "addition"
-                            else f"{changed_characters} ({old_level} → {new_level})"
-                        ),
-                        "old_level": old_level,
-                        "new_level": new_level,
-                        "used_in_subject_id": used_in_subject_id,
-                        "used_in_characters": row["subject_characters"],
-                        "used_in_level": used_in_level,
-                        "used_in_final_level": used_in_final_level,
-                        "sentence_label": row["pattern_of_use"],
-                        "sentence_ja": collocation_ja,
-                        "sentence_ja_highlighted": highlighted_ja or collocation_ja,
-                        "sentence_ja_for_notion": notion_ja or collocation_ja,
-                        "sentence_en": row["english"],
-                        "match_method": match_method,
+                        **candidate_info,
                         "result_type": result_type,
-                        "wk_parts_of_speech": ", ".join(wk_parts_of_speech),
-                        "confidence": confidence,
-                        "review_note": review_note,
-                        "used_in_display": f"{row['subject_characters']} ({used_in_level}) {row['pattern_of_use']}",
-                        "admin_url": build_admin_url(used_in_subject_id, "collocations"),
-                        "collocation_id": row["collocation_id"],
-                        "pattern_of_use": row["pattern_of_use"],
+                        "used_in_final_level": used_in_final_level,
                     }
                 )
+
+            for row in rows:
+                collocation_ja = row["japanese"]
+
+                for candidate_info in eligible_candidate_infos:
+                    candidate = candidate_info["candidate"]
+                    changed_subject_id = candidate_info["changed_subject_id"]
+
+                    match_method = collocation_matches_candidate(
+                        collocation_ja,
+                        candidate_info,
+                        vocabulary_subjects,
+                        token_cache,
+                    )
+
+                    if not match_method:
+                        continue
+
+                    changed_characters = candidate_info["changed_characters"]
+                    match_key = (
+                        "collocation",
+                        row["collocation_id"] or row["line_number"],
+                        used_in_subject_id,
+                        changed_characters,
+                    )
+
+                    if should_skip_kanji_fallback(candidate, match_key, vocabulary_match_keys):
+                        continue
+
+                    remember_vocabulary_match(candidate, match_key, vocabulary_match_keys)
+
+                    confidence, review_note = get_confidence_and_note(
+                        match_method,
+                        changed_characters,
+                        candidate_info["wk_parts_of_speech"],
+                    )
+
+                    highlighted_ja = highlight_sentence_ja(
+                        collocation_ja,
+                        changed_characters,
+                        match_method,
+                    )
+                    notion_ja = build_notion_highlighted_sentence(
+                        collocation_ja,
+                        changed_characters,
+                        match_method,
+                    )
+
+                    results.append(
+                        {
+                            "changed_subject_id": changed_subject_id,
+                            "changed_characters": changed_characters,
+                            "changed_item_display": (
+                                f"{changed_characters} (new → {candidate_info['new_level']})"
+                                if candidate_info["row_type"] == "addition"
+                                else f"{changed_characters} ({candidate_info['old_level']} → {candidate_info['new_level']})"
+                            ),
+                            "old_level": candidate_info["old_level"],
+                            "new_level": candidate_info["new_level"],
+                            "used_in_subject_id": used_in_subject_id,
+                            "used_in_characters": subject.characters,
+                            "used_in_level": used_in_level,
+                            "used_in_final_level": candidate_info["used_in_final_level"],
+                            "sentence_label": row["pattern_of_use"],
+                            "sentence_ja": collocation_ja,
+                            "sentence_ja_highlighted": highlighted_ja or collocation_ja,
+                            "sentence_ja_for_notion": notion_ja or collocation_ja,
+                            "sentence_en": row["english"],
+                            "match_method": match_method,
+                            "result_type": candidate_info["result_type"],
+                            "wk_parts_of_speech": ", ".join(candidate_info["wk_parts_of_speech"]),
+                            "confidence": confidence,
+                            "review_note": review_note,
+                            "used_in_display": f"{subject.characters} ({used_in_level}) {row['pattern_of_use']}",
+                            "admin_url": build_admin_url(used_in_subject_id, "collocations"),
+                            "collocation_id": row["collocation_id"],
+                            "pattern_of_use": row["pattern_of_use"],
+                        }
+                    )
 
         return results
     finally:
@@ -1992,6 +2142,10 @@ def build_dashboard_context(request, sync_message=None, sync_error=None, active_
         "collocations_headers": [],
         "collocations_missing_headers": [],
         "collocations_validated_rows": [],
+        "collocations_total_row_count": 0,
+        "collocations_valid_row_count": 0,
+        "collocations_validation_detail_limit": VALIDATION_DETAIL_ROW_LIMIT,
+        "collocations_validation_omitted_count": 0,
         "collocations_blocking_error_count": 0,
         "collocation_error": None,
         "collocation_results": [],
@@ -2065,6 +2219,15 @@ def build_dashboard_context(request, sync_message=None, sync_error=None, active_
         validation = collocation_state["validation"]
         collocation_error = None
         collocation_results = []
+        collocations_by_subject_id = validation.get("collocations_by_subject_id", {})
+        collocation_rows = validation["rows"]
+        collocation_total_row_count = validation.get("total_row_count", len(collocation_rows))
+        collocation_valid_row_count = validation.get("valid_row_count", 0)
+        collocation_visible_rows = collocation_rows[:VALIDATION_DETAIL_ROW_LIMIT]
+        collocation_omitted_count = max(
+            0,
+            collocation_total_row_count - len(collocation_visible_rows),
+        )
 
         if not movement_collocation_candidates:
             collocation_error = "Upload a level change CSV first, then upload the collocations CSV."
@@ -2072,7 +2235,7 @@ def build_dashboard_context(request, sync_message=None, sync_error=None, active_
             collocation_analysis_start = time.perf_counter()
             collocation_results = sort_results_for_display(
                 run_collocation_analysis(
-                    validation["rows"],
+                    collocations_by_subject_id,
                     movement_collocation_candidates,
                     movement_level_map,
                 )
@@ -2089,7 +2252,10 @@ def build_dashboard_context(request, sync_message=None, sync_error=None, active_
             "collocations_uploaded_filename": collocation_state["filename"],
             "collocations_headers": validation["headers"],
             "collocations_missing_headers": validation["missing_headers"],
-            "collocations_validated_rows": validation["rows"],
+            "collocations_validated_rows": collocation_visible_rows,
+            "collocations_total_row_count": collocation_total_row_count,
+            "collocations_valid_row_count": collocation_valid_row_count,
+            "collocations_validation_omitted_count": collocation_omitted_count,
             "collocations_blocking_error_count": validation["blocking_error_count"],
             "collocation_error": collocation_error,
             "collocation_results": collocation_results,
