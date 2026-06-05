@@ -4,6 +4,7 @@ import csv
 import html
 import json
 import time
+import uuid
 from datetime import datetime, timezone
 from io import StringIO
 
@@ -65,16 +66,7 @@ APP_PASSWORD = getenv("APP_PASSWORD", "")
 WANIKANI_API_TOKEN = getenv("WANIKANI_API_TOKEN", "")
 WANIKANI_API_REVISION = getenv("WANIKANI_API_REVISION", "20170710")
 WANIKANI_SUBJECTS_URL = "https://api.wanikani.com/v2/subjects"
-latest_movement_candidates = []
-latest_movement_level_map = {}
-latest_upload_state = {
-    "movement": None,
-    "collocations": None,
-}
-latest_content_checker_state = {
-    "input_text": "",
-    "result": None,
-}
+SESSION_STATE_BY_ID = {}
 
 REQUIRED_HEADERS = ["characters", "subject_type", "current_level", "new_level"]
 ALLOWED_SUBJECT_TYPES = {"vocabulary", "kanji", "radical"}
@@ -1873,11 +1865,50 @@ def is_logged_in(request: Request) -> bool:
     return request.session.get("logged_in") is True
 
 
+def new_session_state():
+    return {
+        "movement": None,
+        "collocations": None,
+        "content_checker": {
+            "input_text": "",
+            "result": None,
+        },
+    }
+
+
+def get_analysis_session_id(request: Request):
+    session_id = request.session.get("analysis_session_id")
+
+    if not session_id:
+        session_id = uuid.uuid4().hex
+        request.session["analysis_session_id"] = session_id
+
+    return session_id
+
+
+def get_session_analysis_state(request: Request):
+    session_id = get_analysis_session_id(request)
+
+    if session_id not in SESSION_STATE_BY_ID:
+        SESSION_STATE_BY_ID[session_id] = new_session_state()
+
+    return SESSION_STATE_BY_ID[session_id]
+
+
+def clear_session_analysis_state(request: Request):
+    session_id = request.session.get("analysis_session_id")
+
+    if session_id:
+        SESSION_STATE_BY_ID.pop(session_id, None)
+
+    request.session.pop("latest_export_filename", None)
+
+
 def build_dashboard_context(request, sync_message=None, sync_error=None, active_tab="movement"):
-    # MVP-only server-side cache: this preserves the latest uploads for the
-    # running process without storing large CSV payloads in the session cookie.
-    global latest_movement_candidates
-    global latest_movement_level_map
+    # Server-side per-session cache: the browser cookie stores only a small
+    # session id, while parsed uploads/results stay scoped to that session.
+    state = get_session_analysis_state(request)
+    content_checker_state = state["content_checker"]
 
     context = {
         "request": request,
@@ -1905,11 +1936,16 @@ def build_dashboard_context(request, sync_message=None, sync_error=None, active_
         "last_subject_sync": get_last_subject_sync_display(),
         "movement_candidate_count": 0,
         "active_tab": active_tab,
-        "input_text": latest_content_checker_state["input_text"],
-        "result": latest_content_checker_state["result"],
+        "input_text": content_checker_state["input_text"],
+        "result": content_checker_state["result"],
+        "has_current_results": any([
+            state.get("movement"),
+            state.get("collocations"),
+            content_checker_state.get("input_text"),
+        ]),
     }
 
-    movement_state = latest_upload_state.get("movement")
+    movement_state = state.get("movement")
     movement_level_map = {}
     movement_collocation_candidates = []
 
@@ -1942,10 +1978,7 @@ def build_dashboard_context(request, sync_message=None, sync_error=None, active_
             "movement_candidate_count": len(movement_collocation_candidates),
         })
 
-    latest_movement_candidates = movement_collocation_candidates
-    latest_movement_level_map = movement_level_map
-
-    collocation_state = latest_upload_state.get("collocations")
+    collocation_state = state.get("collocations")
 
     if collocation_state:
         validation = collocation_state["validation"]
@@ -2035,8 +2068,9 @@ async def analyze_content_checker(request: Request, input_text: str = Form("")):
         return RedirectResponse(url="/", status_code=303)
 
     result = analyze_new_content_text(input_text)
-    latest_content_checker_state["input_text"] = input_text
-    latest_content_checker_state["result"] = result
+    content_checker_state = get_session_analysis_state(request)["content_checker"]
+    content_checker_state["input_text"] = input_text
+    content_checker_state["result"] = result
 
     return templates.TemplateResponse(
         "dashboard.html",
@@ -2053,7 +2087,7 @@ async def upload_collocations_ui(request: Request, file: UploadFile = File(...))
     content = await file.read()
     text = content.decode("utf-8-sig", errors="replace")
     validation = validate_collocations_csv_text(text)
-    latest_upload_state["collocations"] = {
+    get_session_analysis_state(request)["collocations"] = {
         "filename": file.filename,
         "validation": validation,
     }
@@ -2073,7 +2107,7 @@ async def upload_csv(request: Request, file: UploadFile = File(...)):
     text = raw_bytes.decode("utf-8", errors="replace")
 
     validation = validate_csv_text(text)
-    latest_upload_state["movement"] = {
+    get_session_analysis_state(request)["movement"] = {
         "filename": file.filename,
         "preview_lines": text.splitlines()[:5],
         "validation": validation,
@@ -2093,6 +2127,16 @@ async def upload_csv(request: Request, file: UploadFile = File(...)):
         "dashboard.html",
         context,
     )
+
+
+@app.post("/clear-results")
+async def clear_results(request: Request):
+    if not is_logged_in(request):
+        return RedirectResponse(url="/", status_code=303)
+
+    clear_session_analysis_state(request)
+
+    return RedirectResponse(url="/dashboard", status_code=303)
 
 
 @app.post("/sync-subjects", response_class=HTMLResponse)
@@ -2196,5 +2240,6 @@ async def export_support_content(request: Request):
 
 @app.post("/logout")
 async def logout(request: Request):
+    clear_session_analysis_state(request)
     request.session.clear()
     return RedirectResponse(url="/", status_code=303)

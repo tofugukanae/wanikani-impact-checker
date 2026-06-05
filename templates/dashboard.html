@@ -270,372 +270,400 @@
 
 <body>
   <nav class="app-tabs">
-    <a class="{% if active_tab != 'sentence' %}active{% endif %}" href="#movement-checker-section" data-tab-target="movement-checker-section">Level Movement Checker</a>
-    <a class="{% if active_tab == 'sentence' %}active{% endif %}" href="#sentence-checker-section" data-tab-target="sentence-checker-section">Sentence Level Checker</a>
+    <a class="{% if active_tab != 'sentence' %}active{% endif %}" href="#movement-checker-section"
+      data-tab-target="movement-checker-section">Level Movement Checker</a>
+    <a class="{% if active_tab == 'sentence' %}active{% endif %}" href="#sentence-checker-section"
+      data-tab-target="sentence-checker-section">Sentence Level Checker</a>
   </nav>
 
   <main>
-  <section id="movement-checker-section" class="checker-section" {% if active_tab == 'sentence' %}hidden{% endif %}>
-  <h1>Level Movement Checker</h1>
+    <section id="movement-checker-section" class="checker-section" {% if active_tab=='sentence' %}hidden{% endif %}>
+      <h1>Level Movement Checker</h1>
 
-  <section class="setup-area">
-  <h2>Set Up</h2>
+      <section class="setup-area">
+        <h2>Set Up</h2>
 
-  <h3>Sync WaniKani Data</h3>
-  <form action="/sync-subjects" method="post" data-loading-form data-loading-message="Syncing WaniKani data. This may take a few seconds.">
-    <button type="submit" data-processing-text="Syncing...">Sync</button>
-    <span class="upload-status" aria-live="polite"></span>
-  </form>
-  <p>Last fetched: {{ last_subject_sync or "Never" }}</p>
+        <h3>Sync WaniKani Data</h3>
+        <form action="/sync-subjects" method="post" data-loading-form
+          data-loading-message="Syncing WaniKani data. This may take a few seconds.">
+          <button type="submit" data-processing-text="Syncing...">Sync</button>
+          <span class="upload-status" aria-live="polite"></span>
+        </form>
+        <p>Last fetched: {{ last_subject_sync or "Never" }}</p>
 
-  {% if sync_message %}
-  <p>{{ sync_message }}</p>
-  {% endif %}
+        {% if sync_message %}
+        <p>{{ sync_message }}</p>
+        {% endif %}
 
-  {% if sync_error %}
-  <p style="color: red;">{{ sync_error }}</p>
-  {% endif %}
+        {% if sync_error %}
+        <p style="color: red;">{{ sync_error }}</p>
+        {% endif %}
 
-  <h3>Upload Level Change Plan CSV</h3>
-  <form action="/upload" method="post" enctype="multipart/form-data" data-loading-form data-loading-message="Processing CSV. This may take a few seconds.">
-    <input type="file" name="file" accept=".csv" required />
-    <button type="submit" data-processing-text="Processing...">Upload</button>
-    <span class="upload-status" aria-live="polite"></span>
-  </form>
+        <h3>Upload Level Change Plan CSV</h3>
+        <form action="/upload" method="post" enctype="multipart/form-data" data-loading-form
+          data-loading-message="Processing CSV. This may take a few seconds.">
+          <input type="file" name="file" accept=".csv" required />
+          <button type="submit" data-processing-text="Processing...">Upload</button>
+          <span class="upload-status" aria-live="polite"></span>
+        </form>
 
-  {% if uploaded_filename %}
-  <p>Uploaded file: {{ uploaded_filename }}</p>
-  {% endif %}
+        {% if uploaded_filename %}
+        <p>Uploaded file: {{ uploaded_filename }}</p>
+        {% endif %}
 
-  <h3>Upload Collocations CSV</h3>
-  <p>Active movement-plan items: {{ movement_candidate_count or 0 }}</p>
-  <form action="/upload-collocations-ui" method="post" enctype="multipart/form-data" data-loading-form data-loading-message="Processing CSV. This may take a few seconds.">
-    <input type="file" name="file" accept=".csv" required />
-    <button type="submit" data-processing-text="Processing...">Upload</button>
-    <span class="upload-status" aria-live="polite"></span>
-  </form>
+        <h3>Upload Collocations CSV</h3>
+        <p>Active movement-plan items: {{ movement_candidate_count or 0 }}</p>
+        <form action="/upload-collocations-ui" method="post" enctype="multipart/form-data" data-loading-form
+          data-loading-message="Processing CSV. This may take a few seconds.">
+          <input type="file" name="file" accept=".csv" required />
+          <button type="submit" data-processing-text="Processing...">Upload</button>
+          <span class="upload-status" aria-live="polite"></span>
+        </form>
 
-  {% if collocations_uploaded_filename %}
-  <p>Uploaded file: {{ collocations_uploaded_filename }}</p>
-  {% endif %}
-  </section>
+        {% if collocations_uploaded_filename %}
+        <p>Uploaded file: {{ collocations_uploaded_filename }}</p>
+        {% endif %}
 
-  {% if collocations_uploaded_filename %}
-  <h3>Collocation analysis results</h3>
-  <p>Flagged collocations: {{ collocation_result_count }}</p>
-  <p>Validation errors: {{ collocations_blocking_error_count }}</p>
+        {% if has_current_results %}
+        <form action="/clear-results" method="post">
+          <button type="submit">Clear current results</button>
+        </form>
+        {% endif %}
+      </section>
 
-  {% if collocation_error %}
-  <p style="color: red;">{{ collocation_error }}</p>
-  {% endif %}
+      {% if collocations_uploaded_filename %}
+      <h3>Collocation analysis results</h3>
+      <p>Flagged collocations: {{ collocation_result_count }}</p>
+      <p>Validation errors: {{ collocations_blocking_error_count }}</p>
 
-  {% if collocation_results %}
-  <div class="results-actions">
-    <form class="inline-form" action="/export-collocations" method="post">
-      <button type="submit">Export collocations CSV</button>
-    </form>
-    <button type="button" onclick="copyTableForNotion('collocation-results-table', 'collocation-copy-status')">Copy collocations</button>
-    <span id="collocation-copy-status" class="status-text"></span>
-  </div>
+      {% if collocation_error %}
+      <p style="color: red;">{{ collocation_error }}</p>
+      {% endif %}
 
-  <table id="collocation-results-table" class="result-table" border="1" cellpadding="6">
-    <colgroup>
-      <col style="width: 16%;" />
-      <col style="width: 14%;" />
-      <col style="width: 10%;" />
-      <col style="width: 32%;" />
-      <col style="width: 28%;" />
-    </colgroup>
-    <thead>
-      <tr>
-        <th>Above-Level Item</th>
-        <th>Used In</th>
-        <th>Error Type</th>
-        <th>Collocation (JP)</th>
-        <th>Collocation (EN)</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for result in collocation_results %}
-      <tr>
-        <td>{{ result.changed_item_display }}</td>
-        <td>
-          {% if result.admin_url %}
-          <a href="{{ result.admin_url }}" target="_blank" rel="noopener noreferrer">{{ result.used_in_display }}</a>
-          {% else %}
-          {{ result.used_in_display }}
-          {% endif %}
-        </td>
-        <td>{{ {"newly_broken": "NEW", "already_broken": "EXISTING"}.get(result.result_type, result.result_type) }}</td>
-        <td>{{ result.sentence_ja_highlighted|safe }}</td>
-        <td>{{ result.sentence_en }}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  {% endif %}
+      {% if collocation_results %}
+      <div class="results-actions">
+        <form class="inline-form" action="/export-collocations" method="post">
+          <button type="submit">Export collocations CSV</button>
+        </form>
+        <button type="button" onclick="copyTableForNotion('collocation-results-table', 'collocation-copy-status')">Copy
+          collocations</button>
+        <span id="collocation-copy-status" class="status-text"></span>
+      </div>
 
-  {% if collocations_blocking_error_count %}
-  <details style="margin-top: 16px;">
-    <summary><strong>Show collocation validation details</strong></summary>
+      <table id="collocation-results-table" class="result-table" border="1" cellpadding="6">
+        <colgroup>
+          <col style="width: 16%;" />
+          <col style="width: 14%;" />
+          <col style="width: 10%;" />
+          <col style="width: 32%;" />
+          <col style="width: 28%;" />
+        </colgroup>
+        <thead>
+          <tr>
+            <th>Above-Level Item</th>
+            <th>Used In</th>
+            <th>Error Type</th>
+            <th>Collocation (JP)</th>
+            <th>Collocation (EN)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for result in collocation_results %}
+          <tr>
+            <td>{{ result.changed_item_display }}</td>
+            <td>
+              {% if result.admin_url %}
+              <a href="{{ result.admin_url }}" target="_blank" rel="noopener noreferrer">{{ result.used_in_display
+                }}</a>
+              {% else %}
+              {{ result.used_in_display }}
+              {% endif %}
+            </td>
+            <td>{{ {"newly_broken": "NEW", "already_broken": "EXISTING"}.get(result.result_type, result.result_type) }}
+            </td>
+            <td>{{ result.sentence_ja_highlighted|safe }}</td>
+            <td>{{ result.sentence_en }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% endif %}
 
-    {% if collocations_missing_headers %}
-    <p style="color: red;">Missing required headers:</p>
-    <ul>
-      {% for header in collocations_missing_headers %}
-      <li>{{ header }}</li>
-      {% endfor %}
-    </ul>
-    {% endif %}
+      {% if collocations_blocking_error_count %}
+      <details style="margin-top: 16px;">
+        <summary><strong>Show collocation validation details</strong></summary>
 
-    {% if collocations_validated_rows %}
-    <h3>Validated collocation rows</h3>
-  <table border="1" cellpadding="6">
-    <thead>
-      <tr>
-        <th>Line</th>
-        <th>Collocation ID</th>
-        <th>Subject ID</th>
-        <th>Used In Item</th>
-        <th>Subject</th>
-        <th>Subject Level</th>
-        <th>Pattern</th>
-        <th>Japanese</th>
-        <th>English</th>
-        <th>Status</th>
-        <th>Message</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for row in collocations_validated_rows %}
-      <tr>
-        <td>{{ row.line_number }}</td>
-        <td>{{ row.collocation_id }}</td>
-        <td>{{ row.subject_id_raw }}</td>
-        <td>{{ row.used_in_item }}</td>
-        <td>{{ row.subject_characters }}</td>
-        <td>{{ row.subject_level }}</td>
-        <td>{{ row.pattern_of_use }}</td>
-        <td>{{ row.japanese }}</td>
-        <td>{{ row.english }}</td>
-        <td>{{ row.status }}</td>
-        <td>{{ row.message }}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-    {% endif %}
-  </details>
-  {% endif %}
-  {% endif %}
+        {% if collocations_missing_headers %}
+        <p style="color: red;">Missing required headers:</p>
+        <ul>
+          {% for header in collocations_missing_headers %}
+          <li>{{ header }}</li>
+          {% endfor %}
+        </ul>
+        {% endif %}
 
-  {% if uploaded_filename %}
-  <h2>Results</h2>
-  <p>Matches found: {{ analysis_results|length }}</p>
-  <p>Analysis candidates: {{ analysis_candidate_count }}</p>
+        {% if collocations_validated_rows %}
+        <h3>Validated collocation rows</h3>
+        <table border="1" cellpadding="6">
+          <thead>
+            <tr>
+              <th>Line</th>
+              <th>Collocation ID</th>
+              <th>Subject ID</th>
+              <th>Used In Item</th>
+              <th>Subject</th>
+              <th>Subject Level</th>
+              <th>Pattern</th>
+              <th>Japanese</th>
+              <th>English</th>
+              <th>Status</th>
+              <th>Message</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in collocations_validated_rows %}
+            <tr>
+              <td>{{ row.line_number }}</td>
+              <td>{{ row.collocation_id }}</td>
+              <td>{{ row.subject_id_raw }}</td>
+              <td>{{ row.used_in_item }}</td>
+              <td>{{ row.subject_characters }}</td>
+              <td>{{ row.subject_level }}</td>
+              <td>{{ row.pattern_of_use }}</td>
+              <td>{{ row.japanese }}</td>
+              <td>{{ row.english }}</td>
+              <td>{{ row.status }}</td>
+              <td>{{ row.message }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        {% endif %}
+      </details>
+      {% endif %}
+      {% endif %}
 
-  {% if analysis_results %}
-  <div class="results-actions">
-    <form class="inline-form" action="/export-context-sentences" method="post">
-      <button type="submit">Export context sentences CSV</button>
-    </form>
-    <button type="button" onclick="copyTableForNotion('results-table', 'copy-status')">Copy context sentences</button>
-    <span id="copy-status" class="status-text"></span>
-  </div>
+      {% if uploaded_filename %}
+      <h2>Results</h2>
+      <p>Matches found: {{ analysis_results|length }}</p>
+      <p>Analysis candidates: {{ analysis_candidate_count }}</p>
 
-  <table id="results-table" class="result-table" border="1" cellpadding="6">
-    <colgroup>
-      <col style="width: 16%;" />
-      <col style="width: 14%;" />
-      <col style="width: 10%;" />
-      <col style="width: 32%;" />
-      <col style="width: 28%;" />
-    </colgroup>
-    <thead>
-      <tr>
-        <th>Changed Item</th>
-        <th>Used In</th>
-        <th>Error Type</th>
-        <th>Sentence (JP)</th>
-        <th>Sentence (EN)</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for result in analysis_results %}
-      <tr>
-        <td>{{ result.changed_item_display }}</td>
-        <td>
-          {% if result.admin_url %}
-          <a href="{{ result.admin_url }}" target="_blank" rel="noopener noreferrer">{{ result.used_in_display }}</a>
-          {% else %}
-          {{ result.used_in_display }}
-          {% endif %}
-        </td>
-        <td>{{ {"newly_broken": "NEW", "already_broken": "EXISTING"}.get(result.result_type, result.result_type) }}</td>
-        <td>{{ result.sentence_ja_for_notion or result.sentence_ja or "" }}</td>
-        <td>{{ result.sentence_en }}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
+      {% if analysis_results %}
+      <div class="results-actions">
+        <form class="inline-form" action="/export-context-sentences" method="post">
+          <button type="submit">Export context sentences CSV</button>
+        </form>
+        <button type="button" onclick="copyTableForNotion('results-table', 'copy-status')">Copy context
+          sentences</button>
+        <span id="copy-status" class="status-text"></span>
+      </div>
 
-  {% endif %}
+      <table id="results-table" class="result-table" border="1" cellpadding="6">
+        <colgroup>
+          <col style="width: 16%;" />
+          <col style="width: 14%;" />
+          <col style="width: 10%;" />
+          <col style="width: 32%;" />
+          <col style="width: 28%;" />
+        </colgroup>
+        <thead>
+          <tr>
+            <th>Changed Item</th>
+            <th>Used In</th>
+            <th>Error Type</th>
+            <th>Sentence (JP)</th>
+            <th>Sentence (EN)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for result in analysis_results %}
+          <tr>
+            <td>{{ result.changed_item_display }}</td>
+            <td>
+              {% if result.admin_url %}
+              <a href="{{ result.admin_url }}" target="_blank" rel="noopener noreferrer">{{ result.used_in_display
+                }}</a>
+              {% else %}
+              {{ result.used_in_display }}
+              {% endif %}
+            </td>
+            <td>{{ {"newly_broken": "NEW", "already_broken": "EXISTING"}.get(result.result_type, result.result_type) }}
+            </td>
+            <td>{{ result.sentence_ja_for_notion or result.sentence_ja or "" }}</td>
+            <td>{{ result.sentence_en }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
 
-  <h3>Support Content Results</h3>
-  <p>Matches found: {{ support_results|length }}</p>
-  <p>Support content candidates: {{ support_candidate_count }}</p>
+      {% endif %}
 
-  {% if support_results %}
-  <div class="results-actions">
-    <form class="inline-form" action="/export-support-content" method="post">
-      <button type="submit">Export support content CSV</button>
-    </form>
-    <button type="button" onclick="copyTableForNotion('support-results-table', 'support-copy-status')">Copy support content</button>
-    <span id="support-copy-status" class="status-text"></span>
-  </div>
+      <h3>Support Content Results</h3>
+      <p>Matches found: {{ support_results|length }}</p>
+      <p>Support content candidates: {{ support_candidate_count }}</p>
 
-  <table id="support-results-table" class="support-table" border="1" cellpadding="6">
-    <colgroup>
-      <col style="width: 14%;" />
-      <col style="width: 14%;" />
-      <col style="width: 14%;" />
-      <col style="width: 48%;" />
-      <col style="width: 10%;" />
-    </colgroup>
-    <thead>
-      <tr>
-        <th>Changed Item</th>
-        <th>Used In</th>
-        <th>Content Type</th>
-        <th>Matched Text</th>
-        <th>Error Type</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for result in support_results %}
-      <tr>
-        <td>{{ result.changed_item_display }}</td>
-        <td>
-          {% if result.admin_url %}
-          <a href="{{ result.admin_url }}" target="_blank" rel="noopener noreferrer">{{ result.used_in_display }}</a>
-          {% else %}
-          {{ result.used_in_display }}
-          {% endif %}
-        </td>
-        <td>{{ result.content_type }}</td>
-        <td>{{ result.matched_text }}</td>
-        <td>{{ {"newly_broken": "NEW", "already_broken": "EXISTING"}.get(result.result_type, result.result_type) }}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  {% endif %}
+      {% if support_results %}
+      <div class="results-actions">
+        <form class="inline-form" action="/export-support-content" method="post">
+          <button type="submit">Export support content CSV</button>
+        </form>
+        <button type="button" onclick="copyTableForNotion('support-results-table', 'support-copy-status')">Copy support
+          content</button>
+        <span id="support-copy-status" class="status-text"></span>
+      </div>
 
-  <details style="margin-top: 16px;">
-    <summary><strong>Show validation details</strong></summary>
+      <table id="support-results-table" class="support-table" border="1" cellpadding="6">
+        <colgroup>
+          <col style="width: 14%;" />
+          <col style="width: 14%;" />
+          <col style="width: 14%;" />
+          <col style="width: 48%;" />
+          <col style="width: 10%;" />
+        </colgroup>
+        <thead>
+          <tr>
+            <th>Changed Item</th>
+            <th>Used In</th>
+            <th>Content Type</th>
+            <th>Matched Text</th>
+            <th>Error Type</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for result in support_results %}
+          <tr>
+            <td>{{ result.changed_item_display }}</td>
+            <td>
+              {% if result.admin_url %}
+              <a href="{{ result.admin_url }}" target="_blank" rel="noopener noreferrer">{{ result.used_in_display
+                }}</a>
+              {% else %}
+              {{ result.used_in_display }}
+              {% endif %}
+            </td>
+            <td>{{ result.content_type }}</td>
+            <td>{{ result.matched_text }}</td>
+            <td>{{ {"newly_broken": "NEW", "already_broken": "EXISTING"}.get(result.result_type, result.result_type) }}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% endif %}
 
-    <h3>Validation summary</h3>
-    <p>Blocking errors: {{ blocking_error_count }}</p>
+      <details style="margin-top: 16px;">
+        <summary><strong>Show validation details</strong></summary>
 
-    <h3>Preview (first 5 lines)</h3>
-    <pre>
+        <h3>Validation summary</h3>
+        <p>Blocking errors: {{ blocking_error_count }}</p>
+
+        <h3>Preview (first 5 lines)</h3>
+        <pre>
 {% for line in preview_lines %}
 {{ line }}
 {% endfor %}
         </pre>
 
-    {% if missing_headers %}
-    <p style="color: red;">Missing required headers:</p>
-    <ul>
-      {% for header in missing_headers %}
-      <li>{{ header }}</li>
-      {% endfor %}
-    </ul>
-    {% endif %}
+        {% if missing_headers %}
+        <p style="color: red;">Missing required headers:</p>
+        <ul>
+          {% for header in missing_headers %}
+          <li>{{ header }}</li>
+          {% endfor %}
+        </ul>
+        {% endif %}
 
-    {% if validated_rows %}
-    <h3>Validated rows</h3>
-    <table border="1" cellpadding="6">
-      <thead>
-        <tr>
-          <th>Line</th>
-          <th>Row Type</th>
-          <th>Characters</th>
-          <th>Subject Type</th>
-          <th>Current Level</th>
-          <th>New Level</th>
-          <th>Resolved Subject ID</th>
-          <th>DB Level</th>
-          <th>Status</th>
-          <th>Message</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for row in validated_rows %}
-        <tr>
-          <td>{{ row.line_number }}</td>
-          <td>{{ row.row_type }}</td>
-          <td>{{ row.characters }}</td>
-          <td>{{ row.subject_type }}</td>
-          <td>{{ row.current_level }}</td>
-          <td>{{ row.new_level }}</td>
-          <td>{{ row.resolved_subject_id }}</td>
-          <td>{{ row.db_level }}</td>
-          <td>{{ row.status }}</td>
-          <td>{{ row.message }}</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-    {% endif %}
-  </details>
-  {% endif %}
-  </section>
+        {% if validated_rows %}
+        <h3>Validated rows</h3>
+        <table border="1" cellpadding="6">
+          <thead>
+            <tr>
+              <th>Line</th>
+              <th>Row Type</th>
+              <th>Characters</th>
+              <th>Subject Type</th>
+              <th>Current Level</th>
+              <th>New Level</th>
+              <th>Resolved Subject ID</th>
+              <th>DB Level</th>
+              <th>Status</th>
+              <th>Message</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in validated_rows %}
+            <tr>
+              <td>{{ row.line_number }}</td>
+              <td>{{ row.row_type }}</td>
+              <td>{{ row.characters }}</td>
+              <td>{{ row.subject_type }}</td>
+              <td>{{ row.current_level }}</td>
+              <td>{{ row.new_level }}</td>
+              <td>{{ row.resolved_subject_id }}</td>
+              <td>{{ row.db_level }}</td>
+              <td>{{ row.status }}</td>
+              <td>{{ row.message }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        {% endif %}
+      </details>
+      {% endif %}
+    </section>
 
-  <section id="sentence-checker-section" class="checker-section sentence-checker-area" {% if active_tab != 'sentence' %}hidden{% endif %}>
-  <h1>Sentence Level Checker</h1>
+    <section id="sentence-checker-section" class="checker-section sentence-checker-area" {% if active_tab !='sentence'
+      %}hidden{% endif %}>
+      <h1>Sentence Level Checker</h1>
 
-  <form action="/content-checker/analyze" method="post">
-    <textarea name="input_text" rows="8" required>{{ input_text }}</textarea>
-    <div style="margin-top: 8px;">
-      <button type="submit">Analyze</button>
-    </div>
-  </form>
+      <form action="/content-checker/analyze" method="post">
+        <textarea name="input_text" rows="8" required>{{ input_text }}</textarea>
+        <div style="margin-top: 8px;">
+          <button type="submit">Analyze</button>
+        </div>
+      </form>
 
-  {% if result %}
-  <h2>Results</h2>
-  <div class="results-actions">
-    <button type="button" onclick="copyContentCheckerCellForNotion()">Copy for Notion Cell</button>
-    <span id="content-copy-status" class="status-text"></span>
-  </div>
+      {% if has_current_results %}
+      <form action="/clear-results" method="post">
+        <button type="submit">Clear current results</button>
+      </form>
+      {% endif %}
 
-  <table id="content-results-table" border="1" cellpadding="6">
-    <thead>
-      <tr>
-        <th>Detected Items</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr>
-        <td style="white-space: pre-line;">{{ result.detected_items }}</td>
-      </tr>
-    </tbody>
-  </table>
+      {% if result %}
+      <h2>Results</h2>
+      <div class="results-actions">
+        <button type="button" onclick="copyContentCheckerCellForNotion()">Copy for Notion Cell</button>
+        <span id="content-copy-status" class="status-text"></span>
+      </div>
 
-  {% if result.not_on_wk_display %}
-  <h3>Not on WK</h3>
-  <div class="not-on-wk-box">{{ result.not_on_wk_display }}</div>
-  {% endif %}
+      <table id="content-results-table" border="1" cellpadding="6">
+        <thead>
+          <tr>
+            <th>Detected Items</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td style="white-space: pre-line;">{{ result.detected_items }}</td>
+          </tr>
+        </tbody>
+      </table>
 
-  <textarea id="content-notion-copy-text" style="position:absolute; left:-9999px; top:-9999px;">{{ result.detected_items }}</textarea>
-  {% endif %}
-  </section>
+      {% if result.not_on_wk_display %}
+      <h3>Not on WK</h3>
+      <div class="not-on-wk-box">{{ result.not_on_wk_display }}</div>
+      {% endif %}
 
-  <hr />
+      <textarea id="content-notion-copy-text"
+        style="position:absolute; left:-9999px; top:-9999px;">{{ result.detected_items }}</textarea>
+      {% endif %}
+    </section>
 
-  <form action="/logout" method="post">
-    <button type="submit">Log out</button>
-  </form>
+    <hr />
+
+    <form action="/logout" method="post">
+      <button type="submit">Log out</button>
+    </form>
   </main>
   <script>
     function showCheckerSection(sectionId, updateHash) {
