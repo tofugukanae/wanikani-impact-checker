@@ -99,3 +99,36 @@ docker build -t sentence-checker .
 ```bash
 docker run --rm -p 8080:8080 --env-file .env sentence-checker
 ```
+
+## On Cloudflare (Worker + Container)
+
+The `cloudflare/` folder is a small Worker, `wk-content-checker`. It sends
+every request to ONE container that runs the Docker image above:
+
+- `basic` instance (1 GiB memory; the app needs about 350 MB), at most 1.
+- It starts on the first request (a few seconds) and sleeps after 30 minutes
+  with no requests, so it only costs money while editors use it.
+- The data address (`WK_DATA_URL`) and word-log address are in
+  `cloudflare/wrangler.jsonc`. The secrets are set once:
+
+```bash
+cd cloudflare && npm install
+```
+
+```bash
+npx wrangler secret put APP_PASSWORD
+```
+
+```bash
+npx wrangler secret put SECRET_KEY
+```
+
+```bash
+npx wrangler secret put CHECKER_SECRET
+```
+
+(`CHECKER_SECRET` is the same one the Content Ticket Helper uses.)
+
+Deploying builds the Docker image, so it needs Docker. We deploy from
+GitHub Actions instead (see below), so you don't need Docker on your computer.
+Containers need the Workers Paid plan.
