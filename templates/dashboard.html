@@ -283,13 +283,13 @@
       <section class="setup-area">
         <h2>Set Up</h2>
 
-        <h3>Sync WaniKani Data</h3>
+        <h3>WaniKani Data</h3>
         <form action="/sync-subjects" method="post" data-loading-form
-          data-loading-message="Syncing WaniKani data. This may take a few seconds.">
-          <button type="submit" data-processing-text="Syncing...">Sync</button>
+          data-loading-message="Loading the newest WaniKani data. This may take a few seconds.">
+          <button type="submit" data-processing-text="Loading...">Reload WaniKani data</button>
           <span class="upload-status" aria-live="polite"></span>
         </form>
-        <p>Last fetched: {{ last_subject_sync or "Never" }}</p>
+        <p>Data file made: {{ last_subject_sync or "Never" }} (updated automatically every hour)</p>
 
         {% if sync_message %}
         <p>{{ sync_message }}</p>

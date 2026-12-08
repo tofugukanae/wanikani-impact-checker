@@ -1,6 +1,7 @@
 # --- Project specific ---
 .env
 app.db
+data/
 exports/
 .DS_Store
 *.bak

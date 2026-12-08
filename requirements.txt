@@ -4,7 +4,6 @@ jinja2
 python-multipart
 python-dotenv
 requests
-sqlalchemy
 sudachipy
 sudachidict_core
 itsdangerous

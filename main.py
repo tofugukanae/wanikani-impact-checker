@@ -2,56 +2,24 @@ from os import getenv
 from pathlib import Path
 import csv
 import html
-import json
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime
 from io import StringIO
 
-import requests
 from dotenv import load_dotenv
 from fastapi import FastAPI, Form, Request, UploadFile, File
 from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse, Response
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import create_engine, Column, Integer, String, Text
-from sqlalchemy.orm import declarative_base, sessionmaker
 from starlette.middleware.sessions import SessionMiddleware
 from sudachipy import dictionary, tokenizer as sudachi_tokenizer
 
+import wk_data
+
 load_dotenv()
 
-DATABASE_URL = "sqlite:///./app.db"
 EXPORT_DIR = Path("exports")
 EXPORT_DIR.mkdir(exist_ok=True)
-
-engine = create_engine(
-    DATABASE_URL,
-    connect_args={"check_same_thread": False},
-)
-SessionLocal = sessionmaker(bind=engine)
-Base = declarative_base()
-
-
-class Subject(Base):
-    __tablename__ = "subjects"
-
-    id = Column(Integer, primary_key=True, index=True)
-    subject_id = Column(Integer, unique=True, index=True, nullable=False)
-    object = Column(String, nullable=False)
-    subject_type = Column(String, nullable=False)
-    characters = Column(String, nullable=True)
-    level = Column(Integer, nullable=False)
-    data_json = Column(Text, nullable=False)
-
-
-class AppMetadata(Base):
-    __tablename__ = "app_metadata"
-
-    key = Column(String, primary_key=True)
-    value = Column(Text, nullable=False)
-
-
-Base.metadata.create_all(bind=engine)
 
 app = FastAPI()
 app.add_middleware(
@@ -63,9 +31,6 @@ app.add_middleware(
 templates = Jinja2Templates(directory="templates")
 
 APP_PASSWORD = getenv("APP_PASSWORD", "")
-WANIKANI_API_TOKEN = getenv("WANIKANI_API_TOKEN", "")
-WANIKANI_API_REVISION = getenv("WANIKANI_API_REVISION", "20170710")
-WANIKANI_SUBJECTS_URL = "https://api.wanikani.com/v2/subjects"
 SESSION_STATE_BY_ID = {}
 VALIDATION_DETAIL_ROW_LIMIT = 100
 
@@ -116,32 +81,6 @@ def normalize_subject_type(subject_type_raw: str) -> str:
     return subject_type_map.get(subject_type_raw.lower(), subject_type_raw.lower())
 
 
-def get_metadata_value(key):
-    db = SessionLocal()
-
-    try:
-        metadata = db.query(AppMetadata).filter(AppMetadata.key == key).first()
-        return metadata.value if metadata else None
-    finally:
-        db.close()
-
-
-def set_metadata_value(key, value):
-    db = SessionLocal()
-
-    try:
-        metadata = db.query(AppMetadata).filter(AppMetadata.key == key).first()
-
-        if metadata:
-            metadata.value = value
-        else:
-            db.add(AppMetadata(key=key, value=value))
-
-        db.commit()
-    finally:
-        db.close()
-
-
 def format_last_sync_timestamp(value):
     if not value:
         return None
@@ -155,28 +94,24 @@ def format_last_sync_timestamp(value):
 
 
 def get_last_subject_sync_display():
-    return format_last_sync_timestamp(get_metadata_value("subjects_last_fetched_at"))
+    built_at = wk_data.status()["built_at"]
+    return format_last_sync_timestamp(built_at.replace("Z", "+00:00")) if built_at else None
 
 
 def is_hidden_subject_payload(payload):
     return bool((payload.get("data") or {}).get("hidden_at"))
 
 
-def is_hidden_subject(subject: Subject) -> bool:
-    try:
-        payload = json.loads(subject.data_json)
-    except Exception:
-        return False
-
-    return is_hidden_subject_payload(payload)
+def is_hidden_subject(subject) -> bool:
+    return is_hidden_subject_payload(subject.payload)
 
 
 def visible_subjects(subjects):
     return [subject for subject in subjects if not is_hidden_subject(subject)]
 
 
-def get_visible_subject_by_id(db, subject_id):
-    subject = db.query(Subject).filter(Subject.subject_id == subject_id).first()
+def get_visible_subject_by_id(subject_id):
+    subject = wk_data.store().get(subject_id)
 
     if subject and not is_hidden_subject(subject):
         return subject
@@ -184,12 +119,8 @@ def get_visible_subject_by_id(db, subject_id):
     return None
 
 
-def get_visible_subject_by_characters(db, characters, subject_type):
-    subjects = (
-        db.query(Subject)
-        .filter(Subject.characters == characters, Subject.subject_type == subject_type)
-        .all()
-    )
+def get_visible_subject_by_characters(characters, subject_type):
+    subjects = wk_data.store().find(characters, subject_type)
 
     for subject in subjects:
         if not is_hidden_subject(subject):
@@ -225,7 +156,6 @@ def validate_csv_text(text: str):
     rows = []
     blocking_error_count = 0
     seen_keys = set()
-    db = SessionLocal()
 
     if missing_headers:
         log_timing(
@@ -242,129 +172,126 @@ def validate_csv_text(text: str):
             "blocking_error_count": 1,
         }
 
-    try:
-        for index, row in enumerate(parsed_rows, start=2):
-            status = "ok"
-            message = ""
+    for index, row in enumerate(parsed_rows, start=2):
+        status = "ok"
+        message = ""
 
-            characters = (row.get(header_map["characters"]) or "").strip()
-            subject_type_raw = (row.get(header_map["subject_type"]) or "").strip()
-            current_level_raw = (row.get(header_map["current_level"]) or "").strip()
-            new_level_raw = (row.get(header_map["new_level"]) or "").strip()
+        characters = (row.get(header_map["characters"]) or "").strip()
+        subject_type_raw = (row.get(header_map["subject_type"]) or "").strip()
+        current_level_raw = (row.get(header_map["current_level"]) or "").strip()
+        new_level_raw = (row.get(header_map["new_level"]) or "").strip()
 
-            subject_type = normalize_subject_type(subject_type_raw)
+        subject_type = normalize_subject_type(subject_type_raw)
 
-            row_type = "movement" if current_level_raw else "addition"
-            current_level = None
-            new_level = None
-            resolved_subject_id = None
-            db_level = None
+        row_type = "movement" if current_level_raw else "addition"
+        current_level = None
+        new_level = None
+        resolved_subject_id = None
+        db_level = None
 
-            if not characters or not subject_type or not new_level_raw:
-                status = "missing_field"
-                message = "One or more required fields are empty."
-            elif subject_type not in ALLOWED_SUBJECT_TYPES:
-                status = "invalid_subject_type"
-                message = "subject_type must be vocabulary, kanji, or radical."
-            else:
-                try:
-                    new_level = int(new_level_raw)
+        if not characters or not subject_type or not new_level_raw:
+            status = "missing_field"
+            message = "One or more required fields are empty."
+        elif subject_type not in ALLOWED_SUBJECT_TYPES:
+            status = "invalid_subject_type"
+            message = "subject_type must be vocabulary, kanji, or radical."
+        else:
+            try:
+                new_level = int(new_level_raw)
 
-                    if row_type == "movement":
-                        current_level = int(current_level_raw)
+                if row_type == "movement":
+                    current_level = int(current_level_raw)
 
-                    if not (1 <= new_level <= 60) or (
-                        row_type == "movement" and not (1 <= current_level <= 60)
-                    ):
-                        status = "invalid_level"
-                        message = "Levels must be between 1 and 60."
-                except ValueError:
+                if not (1 <= new_level <= 60) or (
+                    row_type == "movement" and not (1 <= current_level <= 60)
+                ):
                     status = "invalid_level"
-                    message = "Levels must be integers."
+                    message = "Levels must be between 1 and 60."
+            except ValueError:
+                status = "invalid_level"
+                message = "Levels must be integers."
 
-            row_key = (characters, subject_type)
+        row_key = (characters, subject_type)
 
-            if status == "ok":
-                if row_key in seen_keys:
-                    status = "duplicate_row"
-                    message = "This subject appears more than once in the CSV."
-                else:
-                    seen_keys.add(row_key)
+        if status == "ok":
+            if row_key in seen_keys:
+                status = "duplicate_row"
+                message = "This subject appears more than once in the CSV."
+            else:
+                seen_keys.add(row_key)
 
-            if status == "ok" and subject_type not in SUPPORTED_SUBJECT_TYPES:
-                status = "unsupported_type"
-                message = "This subject type is not supported in v1 analysis."
+        if status == "ok" and subject_type not in SUPPORTED_SUBJECT_TYPES:
+            status = "unsupported_type"
+            message = "This subject type is not supported in v1 analysis."
 
-            if status == "ok" and row_type == "movement":
-                subject = get_visible_subject_by_characters(db, characters, subject_type)
+        if status == "ok" and row_type == "movement":
+            subject = get_visible_subject_by_characters(characters, subject_type)
 
-                if not subject:
-                    status = "not_found"
-                    message = "No matching subject was found in the local WaniKani data."
-                else:
-                    resolved_subject_id = subject.subject_id
-                    db_level = subject.level
+            if not subject:
+                status = "not_found"
+                message = "No matching subject was found in the local WaniKani data."
+            else:
+                resolved_subject_id = subject.subject_id
+                db_level = subject.level
 
-                    if current_level != db_level:
-                        status = "current_level_mismatch"
-                        message = f"CSV current_level is {current_level}, but WaniKani data says {db_level}."
+                if current_level != db_level:
+                    status = "current_level_mismatch"
+                    message = f"CSV current_level is {current_level}, but WaniKani data says {db_level}."
 
-            if status == "ok" and row_type == "addition":
-                subject = get_visible_subject_by_characters(db, characters, subject_type)
+        if status == "ok" and row_type == "addition":
+            subject = get_visible_subject_by_characters(characters, subject_type)
 
-                if subject:
-                    resolved_subject_id = subject.subject_id
-                    db_level = subject.level
+            if subject:
+                resolved_subject_id = subject.subject_id
+                db_level = subject.level
 
-            if status == "ok" and row_type == "movement":
-                if current_level == new_level:
-                    status = "unchanged_level"
-                    message = "current_level and new_level are the same."
-                elif new_level < current_level:
-                    status = "ok_moved_down"
-                    message = "This item moved down and will still be analyzed for already-broken usage."
+        if status == "ok" and row_type == "movement":
+            if current_level == new_level:
+                status = "unchanged_level"
+                message = "current_level and new_level are the same."
+            elif new_level < current_level:
+                status = "ok_moved_down"
+                message = "This item moved down and will still be analyzed for already-broken usage."
 
-            if status in {
-                "missing_field",
-                "invalid_subject_type",
-                "invalid_level",
-                "duplicate_row",
-                "not_found",
-                "current_level_mismatch",
-            }:
-                blocking_error_count += 1
+        if status in {
+            "missing_field",
+            "invalid_subject_type",
+            "invalid_level",
+            "duplicate_row",
+            "not_found",
+            "current_level_mismatch",
+        }:
+            blocking_error_count += 1
 
-            rows.append(
-                {
-                    "line_number": index,
-                    "row_type": row_type,
-                    "characters": characters,
-                    "subject_type": subject_type,
-                    "current_level": current_level_raw,
-                    "new_level": new_level_raw,
-                    "resolved_subject_id": resolved_subject_id,
-                    "db_level": db_level,
-                    "status": status,
-                    "message": message,
-                }
-            )
-
-        result = {
-            "headers": headers,
-            "missing_headers": [],
-            "rows": rows,
-            "blocking_error_count": blocking_error_count,
-        }
-        log_timing(
-            "validation time",
-            validation_start,
-            csv_type="movement",
-            rows=len(rows),
-            blocking_errors=blocking_error_count,
+        rows.append(
+            {
+                "line_number": index,
+                "row_type": row_type,
+                "characters": characters,
+                "subject_type": subject_type,
+                "current_level": current_level_raw,
+                "new_level": new_level_raw,
+                "resolved_subject_id": resolved_subject_id,
+                "db_level": db_level,
+                "status": status,
+                "message": message,
+            }
         )
-        return result
-    finally:
-        db.close()
+
+    result = {
+        "headers": headers,
+        "missing_headers": [],
+        "rows": rows,
+        "blocking_error_count": blocking_error_count,
+    }
+    log_timing(
+        "validation time",
+        validation_start,
+        csv_type="movement",
+        rows=len(rows),
+        blocking_errors=blocking_error_count,
+    )
+    return result
 
 
 def get_context_candidates(validated_rows):
@@ -569,11 +496,8 @@ def get_support_admin_section(field_name):
     return None
 
 
-def extract_context_sentences(subject: Subject):
-    try:
-        payload = json.loads(subject.data_json)
-    except Exception:
-        return []
+def extract_context_sentences(subject):
+    payload = subject.payload
 
     data = payload.get("data", {})
     context_sentences = data.get("context_sentences", []) or []
@@ -600,11 +524,8 @@ def extract_context_sentences(subject: Subject):
     return cleaned
 
 
-def extract_parts_of_speech(subject: Subject):
-    try:
-        payload = json.loads(subject.data_json)
-    except Exception:
-        return []
+def extract_parts_of_speech(subject):
+    payload = subject.payload
 
     data = payload.get("data", {})
     return data.get("parts_of_speech", []) or []
@@ -618,11 +539,8 @@ SUPPORT_CONTENT_FIELDS = [
 ]
 
 
-def extract_support_content(subject: Subject):
-    try:
-        payload = json.loads(subject.data_json)
-    except Exception:
-        return []
+def extract_support_content(subject):
+    payload = subject.payload
 
     data = payload.get("data", {})
     content = []
@@ -891,39 +809,32 @@ def analyze_new_content_text(text):
     if not stripped_text:
         return None
 
-    db = SessionLocal()
+    data = wk_data.store()
 
-    try:
-        vocabulary_subjects = visible_subjects(
-            db.query(Subject).filter(Subject.subject_type == "vocabulary").all()
-        )
-        kanji_subjects = visible_subjects(
-            db.query(Subject).filter(Subject.subject_type == "kanji").all()
-        )
-        detected_vocabulary, vocabulary_spans = detect_content_vocabulary(
-            stripped_text,
-            vocabulary_subjects,
-        )
-        not_on_wk_vocabulary, _not_on_wk_spans = detect_not_on_wk_vocabulary(
-            stripped_text,
-            vocabulary_subjects,
-            list(vocabulary_spans),
-        )
-        detected_kanji, not_on_wk_kanji = detect_content_kanji(
-            stripped_text,
-            kanji_subjects,
-            vocabulary_spans,
-        )
+    vocabulary_subjects = visible_subjects(data.of_type("vocabulary"))
+    kanji_subjects = visible_subjects(data.of_type("kanji"))
+    detected_vocabulary, vocabulary_spans = detect_content_vocabulary(
+        stripped_text,
+        vocabulary_subjects,
+    )
+    not_on_wk_vocabulary, _not_on_wk_spans = detect_not_on_wk_vocabulary(
+        stripped_text,
+        vocabulary_subjects,
+        list(vocabulary_spans),
+    )
+    detected_kanji, not_on_wk_kanji = detect_content_kanji(
+        stripped_text,
+        kanji_subjects,
+        vocabulary_spans,
+    )
 
-        return format_detected_items(
-            stripped_text,
-            detected_vocabulary,
-            detected_kanji,
-            not_on_wk_vocabulary,
-            not_on_wk_kanji,
-        )
-    finally:
-        db.close()
+    return format_detected_items(
+        stripped_text,
+        detected_vocabulary,
+        detected_kanji,
+        not_on_wk_vocabulary,
+        not_on_wk_kanji,
+    )
 
 
 def is_verb_like(parts_of_speech):
@@ -1160,157 +1071,48 @@ def build_notion_highlighted_sentence(sentence_ja: str, changed_characters: str,
     return "".join(parts)
 
 def run_basic_analysis(candidates, movement_level_map):
-    db = SessionLocal()
     results = []
     vocabulary_match_keys = set()
 
-    try:
-        vocabulary_subjects = visible_subjects(
-            db.query(Subject).filter(Subject.subject_type == "vocabulary").all()
-        )
-
-        for candidate in sort_candidates_by_match_priority(candidates):
-            changed_subject_id = candidate.get("resolved_subject_id")
-            changed_characters = candidate["characters"]
-            old_level, new_level = get_candidate_display_levels(candidate)
-            row_type = candidate.get("row_type", "movement")
-
-            changed_subject = None
-            if changed_subject_id:
-                changed_subject = get_visible_subject_by_id(db, changed_subject_id)
-            wk_parts_of_speech = extract_parts_of_speech(changed_subject) if changed_subject else []
-
-            for subject in vocabulary_subjects:
-                if changed_subject_id and subject.subject_id == changed_subject_id:
-                    continue
-
-                used_in_level = subject.level
-                context_sentences = extract_context_sentences(subject)
-
-                for sentence in context_sentences:
-                    sentence_ja_raw = sentence.get("ja") or ""
-                    sentence_en_raw = sentence.get("en") or ""
-
-                    if not changed_characters:
-                        continue
-
-                    match_method = text_matches_candidate(
-                        sentence_ja_raw,
-                        changed_characters,
-                        candidate["subject_type"],
-                        vocabulary_subjects,
-                    )
-
-                    if not match_method:
-                        continue
-
-                    result_type, used_in_final_level = get_candidate_result_type(
-                        candidate,
-                        subject.subject_id,
-                        used_in_level,
-                        movement_level_map,
-                    )
-
-                    if not result_type:
-                        continue
-
-                    match_key = (
-                        "context",
-                        subject.subject_id,
-                        sentence.get("sentence_label", ""),
-                        changed_characters,
-                    )
-
-                    if should_skip_kanji_fallback(candidate, match_key, vocabulary_match_keys):
-                        continue
-
-                    remember_vocabulary_match(candidate, match_key, vocabulary_match_keys)
-
-                    confidence, review_note = get_confidence_and_note(
-                        match_method,
-                        changed_characters,
-                        wk_parts_of_speech,
-                    )
-
-                    if sentence.get("is_wildcard", False):
-                        review_note = f"{review_note} Wildcard sentence; graded reader restriction does not apply."
-
-                    sentence_ja_highlighted = highlight_sentence_ja(
-                        sentence_ja_raw,
-                        changed_characters,
-                        match_method,
-                    )
-
-                    sentence_ja_for_notion = build_notion_highlighted_sentence(
-                        sentence_ja_raw,
-                        changed_characters,
-                        match_method,
-                    )
-
-                    results.append(
-                        {
-                            "changed_subject_id": changed_subject_id,
-                            "changed_characters": changed_characters,
-                            "changed_item_display": (
-                                f"{changed_characters} (new → {new_level})"
-                                if row_type == "addition"
-                                else f"{changed_characters} ({old_level} → {new_level})"
-                            ),
-                            "old_level": old_level,
-                            "new_level": new_level,
-                            "used_in_subject_id": subject.subject_id,
-                            "used_in_characters": subject.characters,
-                            "used_in_level": used_in_level,
-                            "used_in_final_level": used_in_final_level,
-                            "sentence_label": sentence.get("sentence_label", ""),
-                            "sentence_ja": sentence_ja_raw,
-                            "sentence_ja_highlighted": sentence_ja_highlighted or sentence_ja_raw,
-                            "sentence_ja_for_notion": sentence_ja_for_notion or sentence_ja_raw,
-                            "sentence_en": sentence_en_raw,
-                            "match_method": match_method,
-                            "result_type": result_type,
-                            "wk_parts_of_speech": ", ".join(wk_parts_of_speech),
-                            "confidence": confidence,
-                            "review_note": review_note,
-                            "used_in_display": f"{subject.characters} ({used_in_level}) {sentence.get('sentence_label', '')}",
-                            "admin_url": build_admin_url(subject.subject_id, "sentences"),
-                        }
-                    )
-
-        return results
-    finally:
-        db.close()
-
-
-def run_support_content_analysis(candidates, movement_level_map):
-    db = SessionLocal()
-    results = []
-    vocabulary_match_keys = set()
-    review_note = (
-        "Changed item is referenced in this support content and may now be "
-        "above the used-in item level."
+    vocabulary_subjects = visible_subjects(
+        wk_data.store().of_type("vocabulary")
     )
 
-    try:
-        subjects = visible_subjects(
-            db.query(Subject).filter(Subject.subject_type.in_(["vocabulary", "kanji"])).all()
-        )
+    for candidate in sort_candidates_by_match_priority(candidates):
+        changed_subject_id = candidate.get("resolved_subject_id")
+        changed_characters = candidate["characters"]
+        old_level, new_level = get_candidate_display_levels(candidate)
+        row_type = candidate.get("row_type", "movement")
 
-        for candidate in sort_candidates_by_match_priority(candidates):
-            changed_subject_id = candidate.get("resolved_subject_id")
-            changed_characters = candidate["characters"]
-            old_level, new_level = get_candidate_display_levels(candidate)
-            changed_subject_type = candidate["subject_type"]
-            row_type = candidate.get("row_type", "movement")
+        changed_subject = None
+        if changed_subject_id:
+            changed_subject = get_visible_subject_by_id(changed_subject_id)
+        wk_parts_of_speech = extract_parts_of_speech(changed_subject) if changed_subject else []
 
-            if not changed_characters:
+        for subject in vocabulary_subjects:
+            if changed_subject_id and subject.subject_id == changed_subject_id:
                 continue
 
-            for subject in subjects:
-                if changed_subject_id and subject.subject_id == changed_subject_id:
+            used_in_level = subject.level
+            context_sentences = extract_context_sentences(subject)
+
+            for sentence in context_sentences:
+                sentence_ja_raw = sentence.get("ja") or ""
+                sentence_en_raw = sentence.get("en") or ""
+
+                if not changed_characters:
                     continue
 
-                used_in_level = subject.level
+                match_method = text_matches_candidate(
+                    sentence_ja_raw,
+                    changed_characters,
+                    candidate["subject_type"],
+                    vocabulary_subjects,
+                )
+
+                if not match_method:
+                    continue
+
                 result_type, used_in_final_level = get_candidate_result_type(
                     candidate,
                     subject.subject_id,
@@ -1321,53 +1123,154 @@ def run_support_content_analysis(candidates, movement_level_map):
                 if not result_type:
                     continue
 
-                for content in extract_support_content(subject):
-                    if changed_characters not in content["text"]:
-                        continue
+                match_key = (
+                    "context",
+                    subject.subject_id,
+                    sentence.get("sentence_label", ""),
+                    changed_characters,
+                )
 
-                    match_key = (
-                        "support",
-                        subject.subject_id,
-                        content["field_name"],
-                        changed_characters,
-                    )
+                if should_skip_kanji_fallback(candidate, match_key, vocabulary_match_keys):
+                    continue
 
-                    if should_skip_kanji_fallback(candidate, match_key, vocabulary_match_keys):
-                        continue
+                remember_vocabulary_match(candidate, match_key, vocabulary_match_keys)
 
-                    remember_vocabulary_match(candidate, match_key, vocabulary_match_keys)
+                confidence, review_note = get_confidence_and_note(
+                    match_method,
+                    changed_characters,
+                    wk_parts_of_speech,
+                )
 
-                    results.append(
-                        {
-                            "changed_subject_id": changed_subject_id,
-                            "changed_characters": changed_characters,
-                            "changed_item_display": (
-                                f"{changed_characters} (new → {new_level})"
-                                if row_type == "addition"
-                                else f"{changed_characters} ({old_level} → {new_level})"
-                            ),
-                            "old_level": old_level,
-                            "new_level": new_level,
-                            "used_in_subject_id": subject.subject_id,
-                            "used_in_characters": subject.characters,
-                            "used_in_level": used_in_level,
-                            "used_in_final_level": used_in_final_level,
-                            "used_in_display": f"{subject.characters} ({used_in_level})",
-                            "content_type": content["label"],
-                            "matched_text": content["text"],
-                            "result_type": result_type,
-                            "confidence": get_support_confidence(changed_subject_type),
-                            "review_note": review_note,
-                            "admin_url": build_admin_url(
-                                subject.subject_id,
-                                get_support_admin_section(content["field_name"]),
-                            ),
-                        }
-                    )
+                if sentence.get("is_wildcard", False):
+                    review_note = f"{review_note} Wildcard sentence; graded reader restriction does not apply."
 
-        return results
-    finally:
-        db.close()
+                sentence_ja_highlighted = highlight_sentence_ja(
+                    sentence_ja_raw,
+                    changed_characters,
+                    match_method,
+                )
+
+                sentence_ja_for_notion = build_notion_highlighted_sentence(
+                    sentence_ja_raw,
+                    changed_characters,
+                    match_method,
+                )
+
+                results.append(
+                    {
+                        "changed_subject_id": changed_subject_id,
+                        "changed_characters": changed_characters,
+                        "changed_item_display": (
+                            f"{changed_characters} (new → {new_level})"
+                            if row_type == "addition"
+                            else f"{changed_characters} ({old_level} → {new_level})"
+                        ),
+                        "old_level": old_level,
+                        "new_level": new_level,
+                        "used_in_subject_id": subject.subject_id,
+                        "used_in_characters": subject.characters,
+                        "used_in_level": used_in_level,
+                        "used_in_final_level": used_in_final_level,
+                        "sentence_label": sentence.get("sentence_label", ""),
+                        "sentence_ja": sentence_ja_raw,
+                        "sentence_ja_highlighted": sentence_ja_highlighted or sentence_ja_raw,
+                        "sentence_ja_for_notion": sentence_ja_for_notion or sentence_ja_raw,
+                        "sentence_en": sentence_en_raw,
+                        "match_method": match_method,
+                        "result_type": result_type,
+                        "wk_parts_of_speech": ", ".join(wk_parts_of_speech),
+                        "confidence": confidence,
+                        "review_note": review_note,
+                        "used_in_display": f"{subject.characters} ({used_in_level}) {sentence.get('sentence_label', '')}",
+                        "admin_url": build_admin_url(subject.subject_id, "sentences"),
+                    }
+                )
+
+    return results
+
+
+def run_support_content_analysis(candidates, movement_level_map):
+    results = []
+    vocabulary_match_keys = set()
+    review_note = (
+        "Changed item is referenced in this support content and may now be "
+        "above the used-in item level."
+    )
+
+    subjects = visible_subjects(
+        wk_data.store().of_type("vocabulary", "kanji")
+    )
+
+    for candidate in sort_candidates_by_match_priority(candidates):
+        changed_subject_id = candidate.get("resolved_subject_id")
+        changed_characters = candidate["characters"]
+        old_level, new_level = get_candidate_display_levels(candidate)
+        changed_subject_type = candidate["subject_type"]
+        row_type = candidate.get("row_type", "movement")
+
+        if not changed_characters:
+            continue
+
+        for subject in subjects:
+            if changed_subject_id and subject.subject_id == changed_subject_id:
+                continue
+
+            used_in_level = subject.level
+            result_type, used_in_final_level = get_candidate_result_type(
+                candidate,
+                subject.subject_id,
+                used_in_level,
+                movement_level_map,
+            )
+
+            if not result_type:
+                continue
+
+            for content in extract_support_content(subject):
+                if changed_characters not in content["text"]:
+                    continue
+
+                match_key = (
+                    "support",
+                    subject.subject_id,
+                    content["field_name"],
+                    changed_characters,
+                )
+
+                if should_skip_kanji_fallback(candidate, match_key, vocabulary_match_keys):
+                    continue
+
+                remember_vocabulary_match(candidate, match_key, vocabulary_match_keys)
+
+                results.append(
+                    {
+                        "changed_subject_id": changed_subject_id,
+                        "changed_characters": changed_characters,
+                        "changed_item_display": (
+                            f"{changed_characters} (new → {new_level})"
+                            if row_type == "addition"
+                            else f"{changed_characters} ({old_level} → {new_level})"
+                        ),
+                        "old_level": old_level,
+                        "new_level": new_level,
+                        "used_in_subject_id": subject.subject_id,
+                        "used_in_characters": subject.characters,
+                        "used_in_level": used_in_level,
+                        "used_in_final_level": used_in_final_level,
+                        "used_in_display": f"{subject.characters} ({used_in_level})",
+                        "content_type": content["label"],
+                        "matched_text": content["text"],
+                        "result_type": result_type,
+                        "confidence": get_support_confidence(changed_subject_type),
+                        "review_note": review_note,
+                        "admin_url": build_admin_url(
+                            subject.subject_id,
+                            get_support_admin_section(content["field_name"]),
+                        ),
+                    }
+                )
+
+    return results
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -1518,7 +1421,7 @@ def pick_row_value(row, *fieldnames):
     return ""
 
 
-def resolve_collocation_subject(db, subject_id_raw, used_in_item, used_in_level_raw):
+def resolve_collocation_subject(subject_id_raw, used_in_item, used_in_level_raw):
     subject_id = None
 
     if subject_id_raw:
@@ -1527,7 +1430,7 @@ def resolve_collocation_subject(db, subject_id_raw, used_in_item, used_in_level_
         except ValueError:
             return None, None, "invalid_subject_id", "subject_id must be an integer."
 
-        subject = get_visible_subject_by_id(db, subject_id)
+        subject = get_visible_subject_by_id(subject_id)
 
         if not subject:
             return subject_id, None, "not_found", "No matching subject was found in the local WaniKani data."
@@ -1537,10 +1440,7 @@ def resolve_collocation_subject(db, subject_id_raw, used_in_item, used_in_level_
     if not used_in_item:
         return None, None, "missing_field", "Either subject_id or used_in_item is required."
 
-    subjects = db.query(Subject).filter(
-        Subject.characters == used_in_item,
-        Subject.subject_type == "vocabulary",
-    ).all()
+    subjects = wk_data.store().find(used_in_item, "vocabulary")
 
     if used_in_level_raw:
         try:
@@ -1558,11 +1458,11 @@ def resolve_collocation_subject(db, subject_id_raw, used_in_item, used_in_level_
     return subject.subject_id, subject, "ok", ""
 
 
-def resolve_changed_subject(db, changed_item):
+def resolve_changed_subject(changed_item):
     if not changed_item:
         return None
 
-    return get_visible_subject_by_characters(db, changed_item, "vocabulary")
+    return get_visible_subject_by_characters(changed_item, "vocabulary")
 
 
 def parse_level(raw_value):
@@ -1705,7 +1605,7 @@ def validate_collocations_csv_text(text: str):
 
 def collocation_matches_subject(
     collocation_ja: str,
-    subject: Subject,
+    subject,
     vocabulary_subjects,
     token_surfaces,
     token_dictionary_forms,
@@ -1819,262 +1719,185 @@ def collocation_matches_candidate(
 
 
 def run_collocation_analysis(collocations_by_subject_id, movement_candidates, movement_level_map):
-    db = SessionLocal()
     results = []
     vocabulary_match_keys = set()
     token_cache = {}
 
-    try:
-        vocabulary_subjects = visible_subjects(
-            db.query(Subject).filter(Subject.subject_type == "vocabulary").all()
+    vocabulary_subjects = visible_subjects(
+        wk_data.store().of_type("vocabulary")
+    )
+    subject_ids = list(collocations_by_subject_id.keys())
+    used_in_subjects = {}
+
+    if subject_ids:
+        used_in_subjects = {
+            subject.subject_id: subject
+            for subject in visible_subjects(
+                [s for s in map(wk_data.store().get, subject_ids) if s]
+            )
+        }
+
+    prioritized_candidates = sort_candidates_by_match_priority(movement_candidates)
+    changed_subject_ids = [
+        candidate.get("resolved_subject_id")
+        for candidate in prioritized_candidates
+        if candidate.get("resolved_subject_id")
+    ]
+    changed_subjects = {}
+
+    if changed_subject_ids:
+        changed_subjects = {
+            subject.subject_id: subject
+            for subject in visible_subjects(
+                [s for s in map(wk_data.store().get, changed_subject_ids) if s]
+            )
+        }
+
+    candidate_infos = []
+
+    for candidate in prioritized_candidates:
+        old_level, new_level = get_candidate_display_levels(candidate)
+        changed_subject_id = candidate.get("resolved_subject_id")
+        candidate_subject = (
+            changed_subjects.get(changed_subject_id)
+            if changed_subject_id
+            else None
         )
-        subject_ids = list(collocations_by_subject_id.keys())
-        used_in_subjects = {}
+        changed_characters = (
+            candidate_subject.characters
+            if candidate_subject and candidate_subject.characters
+            else candidate["characters"]
+        )
+        wk_parts_of_speech = extract_parts_of_speech(candidate_subject) if candidate_subject else []
 
-        if subject_ids:
-            used_in_subjects = {
-                subject.subject_id: subject
-                for subject in visible_subjects(
-                    db.query(Subject).filter(Subject.subject_id.in_(subject_ids)).all()
-                )
+        candidate_infos.append(
+            {
+                "candidate": candidate,
+                "old_level": old_level,
+                "new_level": new_level,
+                "row_type": candidate.get("row_type", "movement"),
+                "changed_subject_id": changed_subject_id,
+                "candidate_subject": candidate_subject,
+                "changed_characters": changed_characters,
+                "subject_type": candidate["subject_type"],
+                "wk_parts_of_speech": wk_parts_of_speech,
             }
+        )
 
-        prioritized_candidates = sort_candidates_by_match_priority(movement_candidates)
-        changed_subject_ids = [
-            candidate.get("resolved_subject_id")
-            for candidate in prioritized_candidates
-            if candidate.get("resolved_subject_id")
-        ]
-        changed_subjects = {}
+    for used_in_subject_id, rows in collocations_by_subject_id.items():
+        subject = used_in_subjects.get(used_in_subject_id)
 
-        if changed_subject_ids:
-            changed_subjects = {
-                subject.subject_id: subject
-                for subject in visible_subjects(
-                    db.query(Subject).filter(Subject.subject_id.in_(changed_subject_ids)).all()
-                )
-            }
+        if not subject:
+            continue
 
-        candidate_infos = []
+        used_in_level = int(subject.level)
+        eligible_candidate_infos = []
 
-        for candidate in prioritized_candidates:
-            old_level, new_level = get_candidate_display_levels(candidate)
-            changed_subject_id = candidate.get("resolved_subject_id")
-            candidate_subject = (
-                changed_subjects.get(changed_subject_id)
-                if changed_subject_id
-                else None
+        for candidate_info in candidate_infos:
+            candidate = candidate_info["candidate"]
+            changed_subject_id = candidate_info["changed_subject_id"]
+
+            if changed_subject_id and changed_subject_id == used_in_subject_id:
+                continue
+
+            result_type, used_in_final_level = get_candidate_result_type(
+                candidate,
+                used_in_subject_id,
+                used_in_level,
+                movement_level_map,
             )
-            changed_characters = (
-                candidate_subject.characters
-                if candidate_subject and candidate_subject.characters
-                else candidate["characters"]
-            )
-            wk_parts_of_speech = extract_parts_of_speech(candidate_subject) if candidate_subject else []
 
-            candidate_infos.append(
+            if not result_type:
+                continue
+
+            eligible_candidate_infos.append(
                 {
-                    "candidate": candidate,
-                    "old_level": old_level,
-                    "new_level": new_level,
-                    "row_type": candidate.get("row_type", "movement"),
-                    "changed_subject_id": changed_subject_id,
-                    "candidate_subject": candidate_subject,
-                    "changed_characters": changed_characters,
-                    "subject_type": candidate["subject_type"],
-                    "wk_parts_of_speech": wk_parts_of_speech,
+                    **candidate_info,
+                    "result_type": result_type,
+                    "used_in_final_level": used_in_final_level,
                 }
             )
 
-        for used_in_subject_id, rows in collocations_by_subject_id.items():
-            subject = used_in_subjects.get(used_in_subject_id)
+        for row in rows:
+            collocation_ja = row["japanese"]
 
-            if not subject:
-                continue
-
-            used_in_level = int(subject.level)
-            eligible_candidate_infos = []
-
-            for candidate_info in candidate_infos:
+            for candidate_info in eligible_candidate_infos:
                 candidate = candidate_info["candidate"]
                 changed_subject_id = candidate_info["changed_subject_id"]
 
-                if changed_subject_id and changed_subject_id == used_in_subject_id:
-                    continue
-
-                result_type, used_in_final_level = get_candidate_result_type(
-                    candidate,
-                    used_in_subject_id,
-                    used_in_level,
-                    movement_level_map,
+                match_method = collocation_matches_candidate(
+                    collocation_ja,
+                    candidate_info,
+                    vocabulary_subjects,
+                    token_cache,
                 )
 
-                if not result_type:
+                if not match_method:
                     continue
 
-                eligible_candidate_infos.append(
+                changed_characters = candidate_info["changed_characters"]
+                match_key = (
+                    "collocation",
+                    row["collocation_id"] or row["line_number"],
+                    used_in_subject_id,
+                    changed_characters,
+                )
+
+                if should_skip_kanji_fallback(candidate, match_key, vocabulary_match_keys):
+                    continue
+
+                remember_vocabulary_match(candidate, match_key, vocabulary_match_keys)
+
+                confidence, review_note = get_confidence_and_note(
+                    match_method,
+                    changed_characters,
+                    candidate_info["wk_parts_of_speech"],
+                )
+
+                highlighted_ja = highlight_sentence_ja(
+                    collocation_ja,
+                    changed_characters,
+                    match_method,
+                )
+                notion_ja = build_notion_highlighted_sentence(
+                    collocation_ja,
+                    changed_characters,
+                    match_method,
+                )
+
+                results.append(
                     {
-                        **candidate_info,
-                        "result_type": result_type,
-                        "used_in_final_level": used_in_final_level,
+                        "changed_subject_id": changed_subject_id,
+                        "changed_characters": changed_characters,
+                        "changed_item_display": (
+                            f"{changed_characters} (new → {candidate_info['new_level']})"
+                            if candidate_info["row_type"] == "addition"
+                            else f"{changed_characters} ({candidate_info['old_level']} → {candidate_info['new_level']})"
+                        ),
+                        "old_level": candidate_info["old_level"],
+                        "new_level": candidate_info["new_level"],
+                        "used_in_subject_id": used_in_subject_id,
+                        "used_in_characters": subject.characters,
+                        "used_in_level": used_in_level,
+                        "used_in_final_level": candidate_info["used_in_final_level"],
+                        "sentence_label": row["pattern_of_use"],
+                        "sentence_ja": collocation_ja,
+                        "sentence_ja_highlighted": highlighted_ja or collocation_ja,
+                        "sentence_ja_for_notion": notion_ja or collocation_ja,
+                        "sentence_en": row["english"],
+                        "match_method": match_method,
+                        "result_type": candidate_info["result_type"],
+                        "wk_parts_of_speech": ", ".join(candidate_info["wk_parts_of_speech"]),
+                        "confidence": confidence,
+                        "review_note": review_note,
+                        "used_in_display": f"{subject.characters} ({used_in_level}) {row['pattern_of_use']}",
+                        "admin_url": build_admin_url(used_in_subject_id, "collocations"),
+                        "collocation_id": row["collocation_id"],
+                        "pattern_of_use": row["pattern_of_use"],
                     }
                 )
 
-            for row in rows:
-                collocation_ja = row["japanese"]
-
-                for candidate_info in eligible_candidate_infos:
-                    candidate = candidate_info["candidate"]
-                    changed_subject_id = candidate_info["changed_subject_id"]
-
-                    match_method = collocation_matches_candidate(
-                        collocation_ja,
-                        candidate_info,
-                        vocabulary_subjects,
-                        token_cache,
-                    )
-
-                    if not match_method:
-                        continue
-
-                    changed_characters = candidate_info["changed_characters"]
-                    match_key = (
-                        "collocation",
-                        row["collocation_id"] or row["line_number"],
-                        used_in_subject_id,
-                        changed_characters,
-                    )
-
-                    if should_skip_kanji_fallback(candidate, match_key, vocabulary_match_keys):
-                        continue
-
-                    remember_vocabulary_match(candidate, match_key, vocabulary_match_keys)
-
-                    confidence, review_note = get_confidence_and_note(
-                        match_method,
-                        changed_characters,
-                        candidate_info["wk_parts_of_speech"],
-                    )
-
-                    highlighted_ja = highlight_sentence_ja(
-                        collocation_ja,
-                        changed_characters,
-                        match_method,
-                    )
-                    notion_ja = build_notion_highlighted_sentence(
-                        collocation_ja,
-                        changed_characters,
-                        match_method,
-                    )
-
-                    results.append(
-                        {
-                            "changed_subject_id": changed_subject_id,
-                            "changed_characters": changed_characters,
-                            "changed_item_display": (
-                                f"{changed_characters} (new → {candidate_info['new_level']})"
-                                if candidate_info["row_type"] == "addition"
-                                else f"{changed_characters} ({candidate_info['old_level']} → {candidate_info['new_level']})"
-                            ),
-                            "old_level": candidate_info["old_level"],
-                            "new_level": candidate_info["new_level"],
-                            "used_in_subject_id": used_in_subject_id,
-                            "used_in_characters": subject.characters,
-                            "used_in_level": used_in_level,
-                            "used_in_final_level": candidate_info["used_in_final_level"],
-                            "sentence_label": row["pattern_of_use"],
-                            "sentence_ja": collocation_ja,
-                            "sentence_ja_highlighted": highlighted_ja or collocation_ja,
-                            "sentence_ja_for_notion": notion_ja or collocation_ja,
-                            "sentence_en": row["english"],
-                            "match_method": match_method,
-                            "result_type": candidate_info["result_type"],
-                            "wk_parts_of_speech": ", ".join(candidate_info["wk_parts_of_speech"]),
-                            "confidence": confidence,
-                            "review_note": review_note,
-                            "used_in_display": f"{subject.characters} ({used_in_level}) {row['pattern_of_use']}",
-                            "admin_url": build_admin_url(used_in_subject_id, "collocations"),
-                            "collocation_id": row["collocation_id"],
-                            "pattern_of_use": row["pattern_of_use"],
-                        }
-                    )
-
-        return results
-    finally:
-        db.close()
-
-def get_wanikani_headers():
-    return {
-        "Authorization": f"Bearer {WANIKANI_API_TOKEN}",
-        "Wanikani-Revision": WANIKANI_API_REVISION,
-    }
-
-
-def fetch_all_subjects():
-    if not WANIKANI_API_TOKEN:
-        raise ValueError("WANIKANI_API_TOKEN is missing.")
-
-    all_subjects = []
-    next_url = WANIKANI_SUBJECTS_URL + "?types=vocabulary,kanji"
-
-    while next_url:
-        response = requests.get(next_url, headers=get_wanikani_headers(), timeout=30)
-        response.raise_for_status()
-
-        payload = response.json()
-        all_subjects.extend(payload.get("data", []))
-
-        pages = payload.get("pages", {})
-        next_url = pages.get("next_url")
-
-        if next_url:
-            time.sleep(1.1)
-
-    return all_subjects
-
-
-def save_subjects_to_db(subjects):
-    db = SessionLocal()
-    saved_count = 0
-
-    try:
-        for item in subjects:
-            existing = db.query(Subject).filter(Subject.subject_id == item["id"]).first()
-
-            if is_hidden_subject_payload(item):
-                if existing:
-                    db.delete(existing)
-                continue
-
-            characters = item.get("data", {}).get("characters")
-            level = item.get("data", {}).get("level")
-            object_name = item.get("object")
-
-            if existing:
-                existing.object = object_name
-                existing.subject_type = object_name
-                existing.characters = characters
-                existing.level = level
-                existing.data_json = json.dumps(item, ensure_ascii=False)
-            else:
-                db.add(
-                    Subject(
-                        subject_id=item["id"],
-                        object=object_name,
-                        subject_type=object_name,
-                        characters=characters,
-                        level=level,
-                        data_json=json.dumps(item, ensure_ascii=False),
-                    )
-                )
-
-            saved_count += 1
-
-        db.commit()
-        return saved_count
-    finally:
-        db.close()
-
+    return results
 
 def is_logged_in(request: Request) -> bool:
     return request.session.get("logged_in") is True
@@ -2427,16 +2250,7 @@ async def sync_subjects(request: Request):
         return RedirectResponse(url="/", status_code=303)
 
     try:
-        subjects = fetch_all_subjects()
-        saved_count = save_subjects_to_db(subjects)
-        set_metadata_value(
-            "subjects_last_fetched_at",
-            datetime.now(timezone.utc).isoformat(),
-        )
-        sync_message = (
-            f"Fetched {len(subjects)} vocabulary and kanji subjects from WaniKani API "
-            f"and saved {saved_count} rows to SQLite."
-        )
+        sync_message = wk_data.refresh(force=True)
         sync_error = None
     except Exception as e:
         sync_message = None
