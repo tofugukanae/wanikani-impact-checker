@@ -132,3 +132,19 @@ npx wrangler secret put CHECKER_SECRET
 Deploying builds the Docker image, so it needs Docker. We deploy from
 GitHub Actions instead (see below), so you don't need Docker on your computer.
 Containers need the Workers Paid plan.
+
+### Deploying with GitHub Actions
+
+`.github/workflows/deploy.yml`:
+
+- **Every push:** GitHub builds the Docker image and checks that the app
+  starts (`/health`). Nothing is deployed.
+- **Deploy:** GitHub → Actions → "Deploy to Cloudflare" → "Run workflow".
+  (The button appears after this file is on the `main` branch.)
+
+First time only, add two repository secrets in GitHub (Settings → Secrets and
+variables → Actions):
+
+- `CLOUDFLARE_API_TOKEN`: a Cloudflare API token that can edit Workers and
+  Containers.
+- `CLOUDFLARE_ACCOUNT_ID`: the Cloudflare account ID.

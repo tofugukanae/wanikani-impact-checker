@@ -1,0 +1,52 @@
+# Sentence checker on Cloudflare.
+#
+# - Every push: build the Docker image and check that the app starts
+#   (GET /health). Nothing is deployed.
+# - "Run workflow" button (Actions tab → Deploy to Cloudflare): build and
+#   deploy the Worker + Container. Needs the GitHub secrets
+#   CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.
+
+name: Deploy to Cloudflare
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the Docker image
+        run: docker build -t sentence-checker .
+      - name: Start it and check /health
+        run: |
+          docker run -d --name app -p 8080:8080 -e APP_PASSWORD=test -e SECRET_KEY=test sentence-checker
+          for i in $(seq 1 60); do
+            if curl -sf http://localhost:8080/health; then echo; echo "The app started."; exit 0; fi
+            sleep 1
+          done
+          docker logs app
+          echo "The app did not start."; exit 1
+
+  deploy:
+    if: github.event_name == 'workflow_dispatch'
+    needs: test-image
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cloudflare
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Deploy (builds and uploads the container image too)
+        run: npx wrangler deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
