@@ -26,8 +26,8 @@ Set ONE of these in `.env`:
 WK_DATA_FILE=/path/to/subjects.json.gz
 
 # Or download it from the Worker:
-WK_DATA_URL=https://<your-worker>/admin/subjects-file
-WK_DATA_TOKEN=<the secret>
+WK_DATA_URL=https://<your-worker>/checker/subjects-file
+WK_DATA_TOKEN=<CHECKER_SECRET>
 ```
 
 Other settings: `APP_PASSWORD` (login) and `SECRET_KEY` (login cookies).
