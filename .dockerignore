@@ -1,0 +1,8 @@
+# Only the files the Dockerfile copies are needed. Never send secrets or data.
+*
+!requirements.txt
+!main.py
+!sentence_check.py
+!wk_data.py
+!word_log.py
+!templates/

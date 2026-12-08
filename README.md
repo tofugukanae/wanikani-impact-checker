@@ -77,3 +77,25 @@ python3 -m venv venv
 ```
 
 Then open http://localhost:8000
+
+## Docker (for Cloudflare Containers)
+
+`Dockerfile` makes an image of this app (Python 3.12). It listens on port
+8080. `GET /health` answers without a login, for the server's checks.
+The settings above (`APP_PASSWORD`, `SECRET_KEY`, `WK_DATA_URL`,
+`WK_DATA_TOKEN`, `CHECKER_WORDS_URL`, `CHECKER_SECRET`) are given as
+environment variables, never put in the image. `.dockerignore` keeps `.env`,
+`data/` and other files out of the image.
+
+The app writes nothing important to disk: CSV exports are made in memory, and
+the WaniKani data is downloaded again when the app starts.
+
+If you have Docker on your computer:
+
+```bash
+docker build -t sentence-checker .
+```
+
+```bash
+docker run --rm -p 8080:8080 --env-file .env sentence-checker
+```

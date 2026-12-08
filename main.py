@@ -1,5 +1,4 @@
 from os import getenv
-from pathlib import Path
 import csv
 import html
 import time
@@ -9,7 +8,7 @@ from io import StringIO
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, Form, Request, UploadFile, File
-from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse, Response
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 from sudachipy import dictionary, tokenizer as sudachi_tokenizer
@@ -20,10 +19,17 @@ import word_log
 
 load_dotenv()
 
-EXPORT_DIR = Path("exports")
-EXPORT_DIR.mkdir(exist_ok=True)
-
 app = FastAPI()
+
+
+# Load the WaniKani data when the server starts, so the first editor doesn't wait.
+@app.on_event("startup")
+def load_wanikani_data():
+    try:
+        print(wk_data.refresh(force=True), flush=True)
+    except Exception as e:
+        print(f"Could not load WaniKani data at start: {e}", flush=True)
+
 app.add_middleware(
     SessionMiddleware,
     secret_key=getenv("SECRET_KEY", "dev-secret-key"),
@@ -2066,14 +2072,10 @@ async def upload_csv(request: Request, file: UploadFile = File(...)):
     }
     context = build_dashboard_context(request)
 
+    # The CSV is made in memory when it is downloaded (/export-results), so
+    # nothing is written to disk (the server's disk is wiped on restart).
     safe_name = file.filename.rsplit(".", 1)[0]
-    export_filename = f"{safe_name}-analysis-results.csv"
-    export_path = EXPORT_DIR / export_filename
-
-    csv_text = build_analysis_results_csv(context["analysis_results"])
-    export_path.write_text(csv_text, encoding="utf-8-sig")
-
-    request.session["latest_export_filename"] = export_filename
+    request.session["latest_export_filename"] = f"{safe_name}-analysis-results.csv"
 
     response = render_dashboard_response(request, "POST /upload", context=context)
     log_timing(
@@ -2124,14 +2126,10 @@ async def export_results(request: Request):
     if not export_filename:
         return RedirectResponse(url="/dashboard", status_code=303)
 
-    export_path = EXPORT_DIR / export_filename
-    if not export_path.exists():
-        return RedirectResponse(url="/dashboard", status_code=303)
-
-    return FileResponse(
-        path=export_path,
-        media_type="text/csv; charset=utf-8",
-        filename=export_filename,
+    context = build_dashboard_context(request)
+    return csv_download_response(
+        build_analysis_results_csv(context["analysis_results"]),
+        export_filename,
     )
 
 
@@ -2181,6 +2179,12 @@ async def export_support_content(request: Request):
         build_support_results_csv(context["support_results"]),
         "support-content-results.csv",
     )
+
+
+# For the server (Cloudflare Container): is the app up? No login needed.
+@app.get("/health")
+async def health():
+    return {"ok": True, "wanikani_data": wk_data.status()}
 
 
 @app.post("/logout")
