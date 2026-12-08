@@ -11,6 +11,7 @@ How it works:
      if it starts and ends where a Sudachi word starts/ends. So 行 is not
      found inside 行った, and 五 is not found inside 五日.
    - "dictionary form": a conjugated word, e.g. 行った → 行く, 食べられない → 食べる.
+     A "can do" verb counts as its normal verb: 話せる → 話す, 引っ越せる → 引っ越す.
    - "suru verb": a noun + する, e.g. 寝坊して → 寝坊する.
    - "affix": WaniKani words like 〜人, 〜屋, 各〜, used with another word,
      e.g. 十人, パン屋, 各国.
@@ -53,7 +54,7 @@ def is_kana_only(text):
 
 
 class Token:
-    __slots__ = ("surface", "dictionary_form", "pos", "begin", "end")
+    __slots__ = ("surface", "dictionary_form", "pos", "begin", "end", "base_verb")
 
     def __init__(self, morpheme):
         self.surface = morpheme.surface()
@@ -61,6 +62,21 @@ class Token:
         self.pos = morpheme.part_of_speech()
         self.begin = morpheme.begin()
         self.end = morpheme.end()
+        self.base_verb = potential_base(self.dictionary_form, morpheme.normalized_form(), self.pos)
+
+
+def potential_base(dictionary_form, normalized_form, pos):
+    """The normal verb of a "can do" (potential) verb: 話せる → 話す, 泳げる → 泳ぐ.
+
+    Sudachi keeps 話せる as its own word; its normalized form is 話す. We only
+    use the normalized form for this pattern (same start, せる → す), because
+    for other words it can change the spelling (ここ → 此処).
+    """
+    if pos[0] != "動詞" or not pos[4].startswith("下一段") or normalized_form == dictionary_form:
+        return None
+    if len(dictionary_form) >= 3 and dictionary_form.endswith("る") and normalized_form[:-1] == dictionary_form[:-2]:
+        return normalized_form
+    return None
 
 
 def tokenize(tokenizer, text, mode):
@@ -164,6 +180,8 @@ def collect_matches(text, index, tokens_a, tokens_c, boundaries):
         conjugating = token.pos[0] in CONJUGATING_POS
         # A conjugated verb is only its dictionary form (行き in 行きました is 行く, not the noun 行き).
         forms = {token.dictionary_form} if conjugating else {token.dictionary_form, token.surface}
+        if token.base_verb:
+            forms.add(token.base_verb)  # 引っ越せる → 引っ越す
         for form in forms:
             for subject in index.words(form):
                 matches.append(Match(subject, token.begin, token.end, "dictionary_form", conjugating))
@@ -314,7 +332,7 @@ def not_on_wanikani_words(tokens_a, tokens_c, taken_spans, wk_words):
     def consider(token):
         if not is_content_token(token):
             return
-        if token.surface in wk_words or token.dictionary_form in wk_words:
+        if token.surface in wk_words or token.dictionary_form in wk_words or token.base_verb in wk_words:
             return
         display = token.dictionary_form if token.dictionary_form not in ("", "*") else token.surface
         found.setdefault(display, {"characters": display, "group": word_group(display, token), "begin": token.begin})

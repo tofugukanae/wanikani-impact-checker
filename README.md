@@ -56,6 +56,7 @@ See the top of `sentence_check.py`. In short:
 - Words are only found where Sudachi says a word starts and ends, so 行 is
   not found inside 行った, and 五 is not listed again inside 五日.
 - Conjugated words are found by their dictionary form (行った → 行く).
+- "Can do" verbs count as their normal verb (話せる → 話す, 引っ越せる → 引っ越す).
 - Noun + する (寝坊して → 寝坊する), affixes (十人 → 〜人, パン屋 → 〜屋) and
   kana vocabulary (この, ちょっと) are found too.
 - WaniKani words inside a longer word are shown next to it:
