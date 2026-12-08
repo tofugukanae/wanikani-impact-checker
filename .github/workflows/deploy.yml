@@ -33,7 +33,9 @@ jobs:
           echo "The app did not start."; exit 1
 
   deploy:
-    if: github.event_name == 'workflow_dispatch'
+    # TEMPORARY (until the merge in step 3f): pushes to feature/read-data-file
+    # deploy too, because the button only appears once this file is on main.
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/feature/read-data-file'
     needs: test-image
     runs-on: ubuntu-latest
     defaults:
