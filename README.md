@@ -32,6 +32,42 @@ WK_DATA_TOKEN=<the secret>
 
 Other settings: `APP_PASSWORD` (login) and `SECRET_KEY` (login cookies).
 
+## Word log (information for new additions)
+
+Words the Sentence checker finds that WaniKani doesn't teach are saved in the
+Content Ticket Helper's database, with a count and one example sentence
+(`word_log.py`). Groups:
+
+- `grammar` (ある, なる, こと, ため…) and `name` (コウイチ, トーフグ…): hidden on the page
+- `kana` (たくさん, すごい…), `kanji_word` (薔薇…), `kanji` (one kanji): shown
+
+Only editors' checks are logged, not tests. Settings in `.env` (if they are
+missing, nothing is sent):
+
+```
+CHECKER_WORDS_URL=https://<your-worker>/checker/words
+CHECKER_SECRET=<the secret>
+```
+
+## How the Sentence checker finds words
+
+See the top of `sentence_check.py`. In short:
+
+- Words are only found where Sudachi says a word starts and ends, so 行 is
+  not found inside 行った, and 五 is not listed again inside 五日.
+- Conjugated words are found by their dictionary form (行った → 行く).
+- Noun + する (寝坊して → 寝坊する), affixes (十人 → 〜人, パン屋 → 〜屋) and
+  kana vocabulary (この, ちょっと) are found too.
+- WaniKani words inside a longer word are shown next to it:
+  `道に迷う (29) ← 道 (8), 迷う (27)`.
+
+To check the matching after a change, run the self-test (every WaniKani
+context sentence should find its own word):
+
+```bash
+./venv/bin/python tools/sentence_self_test.py
+```
+
 ## Run on your computer
 
 ```bash

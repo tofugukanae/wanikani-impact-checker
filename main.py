@@ -14,7 +14,9 @@ from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 from sudachipy import dictionary, tokenizer as sudachi_tokenizer
 
+import sentence_check
 import wk_data
+import word_log
 
 load_dotenv()
 
@@ -570,181 +572,8 @@ def get_support_confidence(subject_type):
     return "medium"
 
 
-def is_kanji_character(character):
-    codepoint = ord(character)
-    return (
-        0x3400 <= codepoint <= 0x4DBF
-        or 0x4E00 <= codepoint <= 0x9FFF
-        or 0xF900 <= codepoint <= 0xFAFF
-    )
-
-
-def is_japanese_character(character):
-    codepoint = ord(character)
-    return (
-        0x3040 <= codepoint <= 0x309F
-        or 0x30A0 <= codepoint <= 0x30FF
-        or is_kanji_character(character)
-    )
-
-
-def find_all_spans(text, needle):
-    spans = []
-    start = 0
-
-    while needle:
-        index = text.find(needle, start)
-
-        if index == -1:
-            break
-
-        spans.append((index, index + len(needle)))
-        start = index + 1
-
-    return spans
-
-
-def spans_overlap(first, second):
-    return first[0] < second[1] and second[0] < first[1]
-
-
-def token_span_from_surface(text, surface, start):
-    index = text.find(surface, start)
-
-    if index == -1:
-        index = text.find(surface)
-
-    if index == -1:
-        return None, start
-
-    return (index, index + len(surface)), index + len(surface)
-
-
-def detect_content_vocabulary(text, vocabulary_subjects):
-    detected = {}
-    occupied_spans = []
-
-    sorted_subjects = sorted(
-        [subject for subject in vocabulary_subjects if subject.characters],
-        key=lambda subject: len(subject.characters or ""),
-        reverse=True,
-    )
-
-    for subject in sorted_subjects:
-        for span in find_all_spans(text, subject.characters):
-            if any(spans_overlap(span, occupied) for occupied in occupied_spans):
-                continue
-
-            detected[subject.subject_id] = subject
-            occupied_spans.append(span)
-            break
-
-    token_forms = set()
-
-    for token in tokenize_japanese(text):
-        surface = token.surface()
-        dictionary_form = token.dictionary_form()
-
-        if surface:
-            token_forms.add(surface)
-
-        if dictionary_form:
-            token_forms.add(dictionary_form)
-
-    for subject in vocabulary_subjects:
-        if subject.subject_id in detected or not subject.characters:
-            continue
-
-        if subject.characters in token_forms:
-            detected[subject.subject_id] = subject
-
-    return list(detected.values()), occupied_spans
-
-
-def is_content_token_candidate(token):
-    surface = token.surface()
-
-    if not surface or not any(is_japanese_character(character) for character in surface):
-        return False
-
-    part_of_speech = token.part_of_speech()
-
-    if part_of_speech and part_of_speech[0] in {"助詞", "助動詞", "補助記号", "空白", "記号"}:
-        return False
-
-    if len(surface) == 1 and all("ぁ" <= character <= "ん" for character in surface):
-        return False
-
-    return True
-
-
-def detect_not_on_wk_vocabulary(text, vocabulary_subjects, occupied_spans):
-    wk_vocabulary = {
-        subject.characters
-        for subject in vocabulary_subjects
-        if subject.characters
-    }
-    detected = {}
-    search_start = 0
-
-    for token in tokenize_japanese(text):
-        surface = token.surface()
-        span, search_start = token_span_from_surface(text, surface, search_start)
-
-        if not span:
-            continue
-
-        if not is_content_token_candidate(token):
-            continue
-
-        dictionary_form = token.dictionary_form() or surface
-
-        if surface in wk_vocabulary or dictionary_form in wk_vocabulary:
-            continue
-
-        if any(span == occupied for occupied in occupied_spans):
-            continue
-
-        display = dictionary_form if dictionary_form != "*" else surface
-
-        if not display:
-            continue
-
-        detected.setdefault(display, span)
-        occupied_spans.append(span)
-
-    return [{"characters": characters} for characters in detected.keys()], occupied_spans
-
-
-def detect_content_kanji(text, kanji_subjects, occupied_spans):
-    kanji_by_character = {
-        subject.characters: subject
-        for subject in kanji_subjects
-        if subject.characters
-    }
-    detected = {}
-    not_on_wk = {}
-
-    for index, character in enumerate(text):
-        if not is_kanji_character(character):
-            continue
-
-        character_span = (index, index + 1)
-
-        if any(spans_overlap(character_span, occupied_span) for occupied_span in occupied_spans):
-            continue
-
-        subject = kanji_by_character.get(character)
-
-        if subject:
-            detected[subject.subject_id] = subject
-        else:
-            not_on_wk[character] = {"characters": character}
-
-    return list(detected.values()), list(not_on_wk.values())
-
-
-def format_detected_items(input_text, vocabulary_subjects, kanji_subjects, not_on_wk_vocabulary, not_on_wk_kanji):
+def format_detected_items(input_text, vocabulary_subjects, kanji_subjects, not_on_wk_vocabulary, not_on_wk_kanji, parts=None):
+    parts = parts or {}
     vocab_items = sorted(vocabulary_subjects, key=lambda subject: (subject.level, subject.characters or ""))
     kanji_items = sorted(kanji_subjects, key=lambda subject: (subject.level, subject.characters or ""))
     not_on_wk_vocab_items = sorted(not_on_wk_vocabulary, key=lambda item: item["characters"])
@@ -763,13 +592,20 @@ def format_detected_items(input_text, vocabulary_subjects, kanji_subjects, not_o
             "not_on_wk_html": "",
             "vocabulary_items": vocab_items,
             "kanji_items": kanji_items,
+            "parts": parts,
+            "not_on_wk_vocabulary": [],
+            "not_on_wk_kanji": [],
         }
 
     lines = ["Vocab"]
 
     if vocab_items:
         for subject in vocab_items:
-            lines.append(f"{subject.characters} ({subject.level})")
+            line = f"{subject.characters} ({subject.level})"
+            inside = parts.get(subject.subject_id)
+            if inside:
+                line += "  ← " + ", ".join(f"{p.characters} ({p.level})" for p in inside)
+            lines.append(line)
     else:
         lines.append("None")
 
@@ -798,43 +634,58 @@ def format_detected_items(input_text, vocabulary_subjects, kanji_subjects, not_o
         "not_on_wk_html": html.escape(not_on_wk_text).replace("\n", "<br>"),
         "vocabulary_items": vocab_items,
         "kanji_items": kanji_items,
+        "parts": parts,
         "not_on_wk_vocabulary": not_on_wk_vocab_items,
         "not_on_wk_kanji": not_on_wk_kanji_items,
     }
 
 
-def analyze_new_content_text(text):
+_sentence_index = {"store": None}
+
+
+def get_sentence_index(data):
+    """WaniKani words for the Sentence checker, prepared once per data load."""
+    if _sentence_index["store"] is not data:
+        vocabulary = visible_subjects(data.of_type("vocabulary", "kana_vocabulary"))
+        _sentence_index.update(
+            store=data,
+            vocabulary=vocabulary,
+            kanji=visible_subjects(data.of_type("kanji")),
+            index=sentence_check.VocabularyIndex(vocabulary),
+        )
+    return _sentence_index
+
+
+def analyze_new_content_text(text, log_words=False):
+    """log_words=True (only for editors' checks, not tests): send the words
+    WaniKani doesn't teach to the word log (word_log.py)."""
     stripped_text = text.strip()
 
     if not stripped_text:
         return None
 
     data = wk_data.store()
+    index = get_sentence_index(data)
+    detected_vocabulary, detected_kanji, not_on_wk_vocabulary, not_on_wk_kanji, parts, hidden = sentence_check.check_text(
+        stripped_text,
+        tokenizer_obj,
+        index["vocabulary"],
+        index["kanji"],
+        index["index"],
+    )
+    if log_words:
+        word_log.send(stripped_text, not_on_wk_vocabulary + not_on_wk_kanji + hidden)
 
-    vocabulary_subjects = visible_subjects(data.of_type("vocabulary"))
-    kanji_subjects = visible_subjects(data.of_type("kanji"))
-    detected_vocabulary, vocabulary_spans = detect_content_vocabulary(
-        stripped_text,
-        vocabulary_subjects,
-    )
-    not_on_wk_vocabulary, _not_on_wk_spans = detect_not_on_wk_vocabulary(
-        stripped_text,
-        vocabulary_subjects,
-        list(vocabulary_spans),
-    )
-    detected_kanji, not_on_wk_kanji = detect_content_kanji(
-        stripped_text,
-        kanji_subjects,
-        vocabulary_spans,
-    )
-
-    return format_detected_items(
+    result = format_detected_items(
         stripped_text,
         detected_vocabulary,
         detected_kanji,
         not_on_wk_vocabulary,
         not_on_wk_kanji,
+        parts,
     )
+    result["hidden_not_on_wk"] = hidden
+    return result
 
 
 def is_verb_like(parts_of_speech):
@@ -2159,7 +2010,7 @@ async def analyze_content_checker(request: Request, input_text: str = Form("")):
     if not is_logged_in(request):
         return RedirectResponse(url="/", status_code=303)
 
-    result = analyze_new_content_text(input_text)
+    result = analyze_new_content_text(input_text, log_words=True)
     content_checker_state = get_session_analysis_state(request)["content_checker"]
     content_checker_state["input_text"] = input_text
     content_checker_state["result"] = result
