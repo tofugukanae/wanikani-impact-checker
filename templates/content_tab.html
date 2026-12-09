@@ -29,6 +29,11 @@
   .cc-sentence { border: 1px solid #ddd; border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; }
   .cc-later { background: #fdf0d5; border-radius: 3px; padding: 0 2px; }
   .cc-in { font-size: 14px; padding: 6px 8px; border: 1px solid #bbb; border-radius: 6px; }
+  .cc-picker { position: absolute; z-index: 20; display: flex; gap: 4px; padding: 5px; background: #fff; border: 1px solid #ccc; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.15); }
+  .cc-picker[hidden] { display: none; }
+  .cc-picker button { min-width: 0; padding: 3px 8px; border: 1px solid transparent; font-weight: 400; cursor: pointer; }
+  .cc-picker button:hover { border-color: #999; }
+  .cc-editor .chip { cursor: pointer; }
 </style>
 
 <h1>Content Checker</h1>
@@ -187,7 +192,7 @@
 
   function renderFields(body, fields) {
     body.innerHTML = `<div style="display: flex; justify-content: space-between; align-items: center;">
-        <span class="cc-sub">Current WaniKani text. Edit it, or paste from Notion (colors are kept).</span>
+        <span class="cc-sub">Current WaniKani text. Edit it, or paste from Notion (colors are kept). Select text and press ⌘E to make code; click code to change its color.</span>
         <span class="cc-view"><button type="button" data-view="colors">Colors</button><button type="button" data-view="tags">Tags</button></span></div>` +
       fields.map((f) => `<div class="cc-label">${esc(f.label)}</div>` + (view === "tags"
         ? `<textarea class="cc-editor" data-key="${f.key}" rows="5">${esc(texts[f.key])}</textarea>`
@@ -367,6 +372,88 @@
       } catch (error) { el("cc-free-results").textContent = error.message; }
     };
   }
+
+
+  // --- ⌘E / Ctrl+E: make code (like Notion) -------------------------------
+  // In the Colors view, ⌘E turns the selected text into gray code (reading)
+  // and opens a small menu to pick its color. ⌘E inside code removes it.
+  // Clicking code opens the same menu. In the Tags view, ⌘E adds <reading>.
+
+  const picker = document.createElement("div");
+  picker.className = "cc-picker";
+  picker.hidden = true;
+  picker.innerHTML = ["radical", "kanji", "vocabulary", "reading"].map((t) =>
+    `<button type="button" data-t="${t}" class="chip chip-${t}">${t[0].toUpperCase() + t.slice(1)}</button>`).join("") +
+    `<button type="button" data-t="remove" title="Remove code">✕</button>`;
+  document.body.appendChild(picker);
+  let pickerChip = null;
+
+  function chipOf(node) {
+    for (; node && node.nodeType !== 9; node = node.parentNode) {
+      if (node.nodeType === 1 && node.classList.contains("chip") && node.closest("[contenteditable]")) return node;
+    }
+    return null;
+  }
+  function setTag(chip, tag) { chip.className = `chip chip-${tag}`; chip.dataset.tag = tag; }
+  function unwrapChip(chip) {
+    const text = document.createTextNode(chip.textContent);
+    chip.replaceWith(text);
+    const range = document.createRange(); range.selectNodeContents(text);
+    const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range);
+  }
+  function showPicker(chip) {
+    pickerChip = chip;
+    const box = chip.getBoundingClientRect();
+    picker.style.left = `${box.left + window.scrollX}px`;
+    picker.style.top = `${box.bottom + window.scrollY + 4}px`;
+    picker.hidden = false;
+  }
+  function hidePicker() { picker.hidden = true; pickerChip = null; }
+
+  picker.addEventListener("mousedown", (e) => e.preventDefault());   // keep the text selection
+  picker.addEventListener("click", (e) => {
+    const t = e.target.closest("button")?.dataset.t;
+    if (!t || !pickerChip) return;
+    if (t === "remove") unwrapChip(pickerChip); else setTag(pickerChip, t);
+    hidePicker();
+  });
+
+  el("cc-body").addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { hidePicker(); return; }
+    if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "e") return;
+    const target = e.target;
+    if (target.nodeName === "TEXTAREA" && target.classList.contains("cc-editor")) {
+      e.preventDefault();
+      const { selectionStart: a, selectionEnd: b, value } = target;
+      if (a === b) return;
+      target.value = value.slice(0, a) + "<reading>" + value.slice(a, b) + "</reading>" + value.slice(b);
+      target.setSelectionRange(a, b + 19);
+      return;
+    }
+    if (!target.isContentEditable) return;
+    e.preventDefault();
+    const sel = getSelection();
+    if (!sel.rangeCount) return;
+    const range = sel.getRangeAt(0);
+    const chip = chipOf(range.startContainer) || chipOf(range.endContainer);
+    if (chip) { hidePicker(); unwrapChip(chip); return; }
+    const text = range.toString();
+    if (!text.trim()) return;
+    const span = document.createElement("span");
+    setTag(span, "reading");
+    span.textContent = text;
+    range.deleteContents();
+    range.insertNode(span);
+    const after = document.createRange(); after.setStartAfter(span); after.collapse(true);
+    sel.removeAllRanges(); sel.addRange(after);
+    showPicker(span);
+  });
+
+  document.addEventListener("click", (e) => {
+    if (picker.contains(e.target)) return;
+    const chip = chipOf(e.target);
+    if (chip) showPicker(chip); else hidePicker();
+  });
 
   el("cc-search").onclick = runSearch;
   el("cc-query").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); runSearch(); } });
