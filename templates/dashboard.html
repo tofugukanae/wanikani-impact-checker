@@ -265,6 +265,53 @@
       background: #fff;
       white-space: pre-line;
     }
+    /* Level Movement Checker: same look as the Content Checker tab */
+    .mc { max-width: 1180px; margin: 0 auto; }
+    .mc h1 { margin-bottom: 4px; }
+    .mc-lead { text-align: center; color: #666; margin: 0 0 18px; }
+    .mc-card { max-width: 860px; margin: 0 auto 26px; border: 1px solid #ddd; border-radius: 10px; padding: 6px 18px 16px; }
+    .mc-step { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 15px; margin: 14px 0 8px; }
+    .mc-num { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; background: #111; color: #fff; font-size: 12px; }
+    .mc-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0; }
+    .mc-sub { color: #666; font-size: 13px; }
+    .mc-msg { font-size: 13px; margin: 8px 0 0; }
+    .mc-error { color: #c62828; }
+    .mc-using { display: flow-root; background: #fdf6e3; border: 1px solid #e0c46c; border-radius: 8px; padding: 8px 12px; margin-bottom: 10px; }
+    .mc-clear { float: right; margin: -2px 0 0 10px; }
+    .mc-clear button { min-width: 0; }
+    .mc-options { display: grid; grid-template-columns: 1fr auto 1fr; gap: 12px; align-items: stretch; }
+    @media (max-width: 900px) { .mc-options { grid-template-columns: 1fr; } .mc-or { justify-self: center; } }
+    .mc-option { background: #f3f3f1; border-radius: 8px; padding: 4px 12px 12px; }
+    .mc-option .cc-label { margin-top: 8px; }
+    .mc-option .cc-in { flex: 1 1 160px; min-width: 0; }
+    .mc-or { align-self: center; color: #999; font-size: 13px; }
+    .mc-stats { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; margin: 0 0 8px; }
+    .mc-stat { background: #f3f3f1; border-radius: 8px; padding: 8px 14px; font-size: 14px; }
+    .mc-stat b { font-size: 18px; margin-right: 2px; }
+    .mc-stat-warn { background: #fdf0d5; }
+    .mc-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 26px 0 8px; border-bottom: 1px solid #e5e5e5; padding-bottom: 6px; }
+    .mc-head h2 { margin: 0; text-align: left; font-size: 17px; }
+    .mc-actions { display: flex; gap: 8px; align-items: center; }
+    .mc-actions .inline-form { display: inline; }
+    .mc .mc-table { margin: 8px 0 20px; border: 1px solid #ddd; border-radius: 8px; border-collapse: separate; border-spacing: 0; overflow: hidden; }
+    .mc .mc-table th { background: #f3f3f1; color: #333; font-size: 13px; padding: 9px 12px; border: 0; border-bottom: 1px solid #ddd; text-align: left; }
+    .mc .mc-table td { padding: 10px 12px; border: 0; border-bottom: 1px solid #eee; text-align: left; }
+    .mc .mc-table tbody tr:last-child td { border-bottom: 0; }
+    .mc .mc-table tbody tr:hover td { background: #fafaf8; }
+    .mc .mc-table td.mc-c { text-align: center; }
+    .mc .mc-table th { text-align: center; }
+    .mc-ja { font-size: 15px; line-height: 1.7; }
+    .mc-badge { display: inline-block; padding: 1px 7px; border-radius: 10px; font-size: 11px; font-weight: 700; }
+    .mc-new { background: #fde2e1; color: #b3261e; }
+    .mc-old { background: #ececec; color: #555; }
+    .mc-empty { color: #2e7d32; margin: 10px 0 18px; }
+    .mc .mc-small { table-layout: auto; font-size: 12px; }
+    .mc .mc-small td { padding: 6px 8px; }
+    .mc .mc-small th { padding: 6px 8px; font-size: 12px; }
+    .mc .mc-row-warn td { background: #fdf0d5; }
+    .mc-details { max-width: none; margin: 24px 0 0; padding-top: 14px; text-align: left; }
+    .mc-details summary { font-size: 14px; font-weight: 700; color: #333; }
+    .mc-pre { background: #f3f3f1; border-radius: 8px; padding: 10px 12px; font-size: 12px; }
   </style>
 </head>
 
@@ -277,239 +324,193 @@
   </nav>
 
   <main>
-    <section id="movement-checker-section" class="checker-section" {% if active_tab=='sentence' %}hidden{% endif %}>
+    <section id="movement-checker-section" class="checker-section mc" {% if active_tab=='sentence' %}hidden{% endif %}>
       <h1>Level Movement Checker</h1>
+      <p class="mc-lead">Finds context sentences and support content that would use a subject before learners know it, after a level change.</p>
 
-      <section class="setup-area">
-        <h2>Set Up</h2>
-
-        <h3>WaniKani Data</h3>
-        <form action="/sync-subjects" method="post" data-loading-form
+      <div class="mc-card">
+        <div class="mc-step"><span class="mc-num">1</span> WaniKani data</div>
+        <form class="mc-line" action="/sync-subjects" method="post" data-loading-form
           data-loading-message="Loading the newest WaniKani data. This may take a few seconds.">
+          <span class="mc-sub">Data file made: <b>{{ last_subject_sync or "Never" }}</b>
+            <span class="cc-hint" tabindex="0" role="button" onclick="event.preventDefault(); this.focus();" aria-label="Help"
+              data-tip="The data file is updated automatically every hour. Reload it only if a change in WK Admin must show up right now.">i</span></span>
           <button type="submit" data-processing-text="Loading...">Reload WaniKani data</button>
           <span class="upload-status" aria-live="polite"></span>
         </form>
-        <p>Data file made: {{ last_subject_sync or "Never" }} (updated automatically every hour)</p>
+        {% if sync_message %}<p class="mc-msg">{{ sync_message }}</p>{% endif %}
+        {% if sync_error %}<p class="mc-msg mc-error">{{ sync_error }}</p>{% endif %}
 
-        {% if sync_message %}
-        <p>{{ sync_message }}</p>
-        {% endif %}
-
-        {% if sync_error %}
-        <p style="color: red;">{{ sync_error }}</p>
-        {% endif %}
-
-        <h3>Movement plan</h3>
+        <div class="mc-step"><span class="mc-num">2</span> Movement plan</div>
         {% if uploaded_filename %}
-        <p style="background: #fdf6e3; border: 1px solid #e0c46c; border-radius: 8px; padding: 8px 12px;">
+        <div class="mc-using">
+          {% if has_current_results %}
+          <form class="inline-form mc-clear" action="/clear-results" method="post">
+            <button type="submit">Clear</button>
+          </form>
+          {% endif %}
           📋 <b>Using:</b>
           {% if plan_source == "notion" %}Project <b>{{ uploaded_filename }}</b> from
           <a href="{{ notion_hub_url }}" target="_blank" rel="noopener">Add + Move + Hide</a>
           — {{ plan_summary.moves }} moves, {{ plan_summary.additions }} additions{% if plan_summary.skipped_done or plan_summary.skipped_no_level or plan_summary.skipped_other %}
-          <span style="color: #666;">(skipped: {% if plan_summary.skipped_done %}{{ plan_summary.skipped_done }} already done{% endif %}{% if plan_summary.skipped_no_level %}{% if plan_summary.skipped_done %}, {% endif %}{{ plan_summary.skipped_no_level }} without a 新-Level{% endif %}{% if plan_summary.skipped_other %}{% if plan_summary.skipped_done or plan_summary.skipped_no_level %}, {% endif %}{{ plan_summary.skipped_other }} hide/other{% endif %})</span>{% endif %}
+          <span class="mc-sub">(skipped: {% if plan_summary.skipped_done %}{{ plan_summary.skipped_done }} already done{% endif %}{% if plan_summary.skipped_no_level %}{% if plan_summary.skipped_done %}, {% endif %}{{ plan_summary.skipped_no_level }} without a 新-Level{% endif %}{% if plan_summary.skipped_other %}{% if plan_summary.skipped_done or plan_summary.skipped_no_level %}, {% endif %}{{ plan_summary.skipped_other }} hide/other{% endif %})</span>{% endif %}
           {% else %}CSV file <b>{{ uploaded_filename }}</b>{% endif %}
-        </p>
+        </div>
         {% endif %}
 
-        <h4>From Notion (Add + Move + Hide)</h4>
-        {% if notion_configured %}
-        <form action="/use-notion-project" method="post" data-loading-form
-          data-loading-message="Reading the project from Notion. This may take a few seconds.">
-          <input name="project" list="notion-projects" placeholder="Project name" required style="width: 280px;" autocomplete="off" />
-          <datalist id="notion-projects"></datalist>
-          <button type="submit" data-processing-text="Loading...">Use this project</button>
-          <span class="upload-status" aria-live="polite"></span>
-        </form>
-        <p style="color: #666; font-size: 13px;">Uses the project's Additions and Movements that have a 新-Level and aren't done yet.
-          Read only: nothing is changed in Notion.</p>
-        {% else %}
-        <p style="color: #666;">Notion isn't connected here (NOTION_TOKEN is not set). Use a CSV instead.</p>
-        {% endif %}
-        {% if plan_error %}
-        <p style="color: red;">{{ plan_error }}</p>
-        {% endif %}
-
-        <h4>Or upload a CSV</h4>
-        <form action="/upload" method="post" enctype="multipart/form-data" data-loading-form
-          data-loading-message="Processing CSV. This may take a few seconds.">
-          <input type="file" name="file" accept=".csv" required />
-          <button type="submit" data-processing-text="Processing...">Upload</button>
-          <span class="upload-status" aria-live="polite"></span>
-        </form>
-
-
-        {% if has_current_results %}
-        <form action="/clear-results" method="post">
-          <button type="submit">Clear current results</button>
-        </form>
-        {% endif %}
-      </section>
-
-      {% if uploaded_filename %}
-      <h2>Results</h2>
-      <p>Matches found: {{ analysis_results|length }}</p>
-      <p>Analysis candidates: {{ analysis_candidate_count }}</p>
-
-      {% if analysis_results %}
-      <div class="results-actions">
-        <form class="inline-form" action="/export-context-sentences" method="post">
-          <button type="submit">Export context sentences CSV</button>
-        </form>
-        <button type="button" onclick="copyTableForNotion('results-table', 'copy-status')">Copy context
-          sentences</button>
-        <span id="copy-status" class="status-text"></span>
+        <div class="mc-options">
+          <div class="mc-option">
+            <div class="cc-label">From Notion
+              <span class="cc-hint" tabindex="0" role="button" onclick="event.preventDefault(); this.focus();" aria-label="Help"
+                data-tip="Type a Project name from Add + Move + Hide. The checker uses the project's Additions and Movements that have a 新-Level and aren't done yet. Read only: nothing is changed in Notion.">i</span>
+            </div>
+            {% if notion_configured %}
+            <form class="mc-line" action="/use-notion-project" method="post" data-loading-form
+              data-loading-message="Reading the project from Notion…">
+              <input class="cc-in" name="project" list="notion-projects" placeholder="Project name" required autocomplete="off" />
+              <datalist id="notion-projects"></datalist>
+              <button type="submit" data-processing-text="Loading...">Use this project</button>
+              <span class="upload-status" aria-live="polite"></span>
+            </form>
+            {% else %}
+            <p class="mc-sub">Notion isn't connected here yet. Use a CSV instead.</p>
+            {% endif %}
+          </div>
+          <div class="mc-or">or</div>
+          <div class="mc-option">
+            <div class="cc-label">Upload a CSV
+              <span class="cc-hint" tabindex="0" role="button" onclick="event.preventDefault(); this.focus();" aria-label="Help"
+                data-tip="Columns: Subjects, Type, 今-Level, 新-Level (the same names as in Add + Move + Hide).">i</span>
+            </div>
+            <form class="mc-line" action="/upload" method="post" enctype="multipart/form-data" data-loading-form
+              data-loading-message="Processing CSV…">
+              <input type="file" name="file" accept=".csv" required />
+              <button type="submit" data-processing-text="Processing...">Upload</button>
+              <span class="upload-status" aria-live="polite"></span>
+            </form>
+          </div>
+        </div>
+        {% if plan_error %}<p class="mc-msg mc-error">{{ plan_error }}</p>{% endif %}
       </div>
 
-      <table id="results-table" class="result-table" border="1" cellpadding="6">
+      {% if uploaded_filename %}
+      <div class="mc-stats">
+        <div class="mc-stat"><b>{{ analysis_results|length }}</b> context sentence matches
+          <span class="mc-sub">of {{ analysis_candidate_count }} checked</span></div>
+        <div class="mc-stat"><b>{{ support_results|length }}</b> support content matches
+          <span class="mc-sub">of {{ support_candidate_count }} checked</span></div>
+        {% if blocking_error_count %}<div class="mc-stat mc-stat-warn"><b>{{ blocking_error_count }}</b> plan rows with errors
+          <span class="mc-sub">see “Plan rows” below</span></div>{% endif %}
+      </div>
+
+      <div class="mc-head">
+        <h2>Context sentences</h2>
+        {% if analysis_results %}
+        <div class="mc-actions">
+          <button type="button" onclick="copyTableForNotion('results-table', 'copy-status')">Copy for Notion</button>
+          <form class="inline-form" action="/export-context-sentences" method="post">
+            <button type="submit">Export CSV</button>
+          </form>
+          <span id="copy-status" class="status-text"></span>
+        </div>
+        {% endif %}
+      </div>
+      {% if analysis_results %}
+      <table id="results-table" class="mc-table">
         <colgroup>
-          <col style="width: 16%;" />
-          <col style="width: 14%;" />
-          <col style="width: 10%;" />
-          <col style="width: 32%;" />
-          <col style="width: 28%;" />
+          <col style="width: 14%;" /><col style="width: 13%;" /><col style="width: 10%;" />
+          <col style="width: 33%;" /><col style="width: 30%;" />
         </colgroup>
         <thead>
-          <tr>
-            <th>Changed Item</th>
-            <th>Used In</th>
-            <th>Error Type</th>
-            <th>Sentence (JP)</th>
-            <th>Sentence (EN)</th>
-          </tr>
+          <tr><th>Changed Item</th><th>Used In</th><th>Error Type</th><th>Sentence (JP)</th><th>Sentence (EN)</th></tr>
         </thead>
         <tbody>
           {% for result in analysis_results %}
           <tr>
-            <td>{{ result.changed_item_display }}</td>
-            <td>
-              {% if result.admin_url %}
-              <a href="{{ result.admin_url }}" target="_blank" rel="noopener noreferrer">{{ result.used_in_display
-                }}</a>
-              {% else %}
-              {{ result.used_in_display }}
-              {% endif %}
+            <td class="mc-c">{{ result.changed_item_display }}</td>
+            <td class="mc-c">
+              {% if result.admin_url %}<a href="{{ result.admin_url }}" target="_blank" rel="noopener noreferrer">{{ result.used_in_display }}</a>
+              {% else %}{{ result.used_in_display }}{% endif %}
             </td>
-            <td>{{ {"newly_broken": "NEW", "already_broken": "EXISTING"}.get(result.result_type, result.result_type) }}
-            </td>
-            <td>{{ result.sentence_ja_for_notion or result.sentence_ja or "" }}</td>
+            <td class="mc-c">{% if result.result_type == "newly_broken" %}<span class="mc-badge mc-new">NEW</span>{% elif result.result_type == "already_broken" %}<span class="mc-badge mc-old">EXISTING</span>{% else %}{{ result.result_type }}{% endif %}</td>
+            <td class="mc-ja">{{ result.sentence_ja_for_notion or result.sentence_ja or "" }}</td>
             <td>{{ result.sentence_en }}</td>
           </tr>
           {% endfor %}
         </tbody>
       </table>
-
+      {% else %}
+      <p class="mc-empty">✓ No context sentences use a moved subject too early.</p>
       {% endif %}
 
-      <h3>Support Content Results</h3>
-      <p>Matches found: {{ support_results|length }}</p>
-      <p>Support content candidates: {{ support_candidate_count }}</p>
-
-      {% if support_results %}
-      <div class="results-actions">
-        <form class="inline-form" action="/export-support-content" method="post">
-          <button type="submit">Export support content CSV</button>
-        </form>
-        <button type="button" onclick="copyTableForNotion('support-results-table', 'support-copy-status')">Copy support
-          content</button>
-        <span id="support-copy-status" class="status-text"></span>
+      <div class="mc-head">
+        <h2>Support content</h2>
+        {% if support_results %}
+        <div class="mc-actions">
+          <button type="button" onclick="copyTableForNotion('support-results-table', 'support-copy-status')">Copy for Notion</button>
+          <form class="inline-form" action="/export-support-content" method="post">
+            <button type="submit">Export CSV</button>
+          </form>
+          <span id="support-copy-status" class="status-text"></span>
+        </div>
+        {% endif %}
       </div>
-
-      <table id="support-results-table" class="support-table" border="1" cellpadding="6">
+      {% if support_results %}
+      <table id="support-results-table" class="mc-table">
         <colgroup>
-          <col style="width: 14%;" />
-          <col style="width: 14%;" />
-          <col style="width: 14%;" />
-          <col style="width: 48%;" />
-          <col style="width: 10%;" />
+          <col style="width: 14%;" /><col style="width: 13%;" /><col style="width: 14%;" />
+          <col style="width: 49%;" /><col style="width: 10%;" />
         </colgroup>
         <thead>
-          <tr>
-            <th>Changed Item</th>
-            <th>Used In</th>
-            <th>Content Type</th>
-            <th>Matched Text</th>
-            <th>Error Type</th>
-          </tr>
+          <tr><th>Changed Item</th><th>Used In</th><th>Content Type</th><th>Matched Text</th><th>Error Type</th></tr>
         </thead>
         <tbody>
           {% for result in support_results %}
           <tr>
-            <td>{{ result.changed_item_display }}</td>
-            <td>
-              {% if result.admin_url %}
-              <a href="{{ result.admin_url }}" target="_blank" rel="noopener noreferrer">{{ result.used_in_display
-                }}</a>
-              {% else %}
-              {{ result.used_in_display }}
-              {% endif %}
+            <td class="mc-c">{{ result.changed_item_display }}</td>
+            <td class="mc-c">
+              {% if result.admin_url %}<a href="{{ result.admin_url }}" target="_blank" rel="noopener noreferrer">{{ result.used_in_display }}</a>
+              {% else %}{{ result.used_in_display }}{% endif %}
             </td>
-            <td>{{ result.content_type }}</td>
+            <td class="mc-c">{{ result.content_type }}</td>
             <td>{{ result.matched_text }}</td>
-            <td>{{ {"newly_broken": "NEW", "already_broken": "EXISTING"}.get(result.result_type, result.result_type) }}
-            </td>
+            <td class="mc-c">{% if result.result_type == "newly_broken" %}<span class="mc-badge mc-new">NEW</span>{% elif result.result_type == "already_broken" %}<span class="mc-badge mc-old">EXISTING</span>{% else %}{{ result.result_type }}{% endif %}</td>
           </tr>
           {% endfor %}
         </tbody>
       </table>
+      {% else %}
+      <p class="mc-empty">✓ No mnemonics or hints use a moved subject too early.</p>
       {% endif %}
 
-      <details style="margin-top: 16px;">
-        <summary><strong>Show validation details</strong></summary>
-
-        <h3>Validation summary</h3>
-        <p>Blocking errors: {{ blocking_error_count }}</p>
-
-        <h3>Preview (first 5 lines)</h3>
-        <pre>
-{% for line in preview_lines %}
-{{ line }}
-{% endfor %}
-        </pre>
+      <details class="mc-details" {% if blocking_error_count %}open{% endif %}>
+        <summary>Plan rows ({{ validated_rows|length }}{% if blocking_error_count %}, {{ blocking_error_count }} with errors{% endif %})</summary>
 
         {% if missing_headers %}
-        <p style="color: red;">Missing required headers:</p>
-        <ul>
-          {% for header in missing_headers %}
-          <li>{{ header }}</li>
-          {% endfor %}
-        </ul>
+        <p class="mc-msg mc-error">Missing columns: {{ missing_headers|join(", ") }}</p>
         {% endif %}
 
         {% if validated_rows %}
-        <h3>Validated rows</h3>
-        <table border="1" cellpadding="6">
+        <table class="mc-table mc-small">
           <thead>
-            <tr>
-              <th>Line</th>
-              <th>Row Type</th>
-              <th>Characters</th>
-              <th>Subject Type</th>
-              <th>Current Level</th>
-              <th>New Level</th>
-              <th>Resolved Subject ID</th>
-              <th>DB Level</th>
-              <th>Status</th>
-              <th>Message</th>
-            </tr>
+            <tr><th>Line</th><th>Row Type</th><th>Characters</th><th>Subject Type</th><th>Current Level</th>
+              <th>New Level</th><th>Subject ID</th><th>WK Level</th><th>Status</th><th>Message</th></tr>
           </thead>
           <tbody>
             {% for row in validated_rows %}
-            <tr>
-              <td>{{ row.line_number }}</td>
-              <td>{{ row.row_type }}</td>
-              <td>{{ row.characters }}</td>
-              <td>{{ row.subject_type }}</td>
-              <td>{{ row.current_level }}</td>
-              <td>{{ row.new_level }}</td>
-              <td>{{ row.resolved_subject_id }}</td>
-              <td>{{ row.db_level }}</td>
-              <td>{{ row.status }}</td>
-              <td>{{ row.message }}</td>
+            <tr{% if row.status not in ["ok", "ok_moved_down"] %} class="mc-row-warn"{% endif %}>
+              <td>{{ row.line_number }}</td><td>{{ row.row_type }}</td><td>{{ row.characters }}</td>
+              <td>{{ row.subject_type }}</td><td>{{ row.current_level }}</td><td>{{ row.new_level }}</td>
+              <td>{{ row.resolved_subject_id }}</td><td>{{ row.db_level }}</td><td>{{ row.status }}</td><td>{{ row.message }}</td>
             </tr>
             {% endfor %}
           </tbody>
         </table>
         {% endif %}
+
+        <div class="cc-label">Preview (first 5 lines)</div>
+        <pre class="mc-pre">{% for line in preview_lines %}{{ line }}
+{% endfor %}</pre>
       </details>
       {% endif %}
     </section>
