@@ -13,7 +13,7 @@ COPY requirements.txt .
 RUN pip install -r requirements.txt
 
 # The app itself.
-COPY main.py sentence_check.py wk_data.py word_log.py ./
+COPY main.py sentence_check.py wk_data.py word_log.py content_checker.py ./
 COPY templates ./templates
 
 # Run as a normal user, not root.
