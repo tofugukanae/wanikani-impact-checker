@@ -278,21 +278,22 @@
   function renderDrafts(body, kind) {
     const isColl = kind === "collocations";
     const title = isColl ? "Collocations" : "Context sentences";
-    if (!drafts[kind]) drafts[kind] = currentRows(kind);
+    if (!drafts[kind]) drafts[kind] = currentRows(kind).map((r, i) => ({ ...r, orig: i }));
     const rows = drafts[kind];
     const current = currentRows(kind);
     body.innerHTML = `<p class="cc-sub">Draft ${title.toLowerCase()} for ${esc(subject.characters)}, filled with the current WaniKani text. Edit, add or remove rows, then Check (words taught after level ${subject.level} are marked).</p>` +
       rows.map((r, i) => {
-        const before = current[i];
-        const changed = !before || before.ja !== r.ja || before.en !== r.en || (isColl && before.pattern !== r.pattern);
+        const before = r.orig != null ? current[r.orig] : null;
+        const edited = before && (before.ja !== r.ja || before.en !== r.en || (isColl && before.pattern !== r.pattern));
+        const labels = [!before ? "new" : "", edited ? "edited" : "", before && r.orig !== i ? `moved from #${r.orig + 1}` : ""].filter(Boolean);
         return `<div class="cc-sentence" data-i="${i}">
           <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
-            <span class="cc-label" style="margin: 0;">${isColl ? "Collocation" : "Sentence"} #${i + 1}${changed ? ` <span class="cc-later" style="font-weight: normal;">${before ? "edited" : "new"}</span>` : ""}</span>
-            <button type="button" data-remove="${i}" title="Remove this row">✕</button></div>
+            <span class="cc-label" style="margin: 0;">${isColl ? "Collocation" : "Sentence"} #${i + 1}${labels.map((l) => ` <span class="cc-later" style="font-weight: normal;">${l}</span>`).join("")}</span>
+            <span><button type="button" data-move="${i}" data-by="-1" title="Move up" ${i === 0 ? "disabled" : ""}>↑</button><button type="button" data-move="${i}" data-by="1" title="Move down" ${i === rows.length - 1 ? "disabled" : ""}>↓</button> <button type="button" data-remove="${i}" title="Remove this row">✕</button></span></div>
           ${isColl ? `<input class="cc-in" data-f="pattern" value="${esc(r.pattern)}" placeholder="Pattern of use (e.g. 〜の向こう)" style="width: 100%; box-sizing: border-box; margin-top: 6px;">` : ""}
           <input class="cc-in" data-f="ja" value="${esc(r.ja)}" placeholder="Japanese" lang="ja" style="width: 100%; box-sizing: border-box; margin-top: 6px; font-size: 16px;">
           <input class="cc-in" data-f="en" value="${esc(r.en)}" placeholder="English" style="width: 100%; box-sizing: border-box; margin-top: 6px;">
-          ${changed && before ? `<div class="cc-sub" style="margin-top: 4px;">Current: ${isColl ? esc(before.pattern) + " · " : ""}${esc(before.ja)} / ${esc(before.en)}</div>` : ""}
+          ${edited ? `<div class="cc-sub" style="margin-top: 4px;">Current: ${isColl ? esc(before.pattern) + " · " : ""}${esc(before.ja)} / ${esc(before.en)}</div>` : ""}
           <div id="cc-s${i}" class="cc-sub" style="margin-top: 4px;"></div></div>`;
       }).join("") +
       `<div class="cc-actions"><button type="button" id="cc-add">+ Add ${isColl ? "collocation" : "sentence"}</button><button type="button" id="cc-reset">Reset to current</button><button type="button" id="cc-copy">Copy for Notion</button><button type="button" id="cc-check">Check</button></div>
@@ -300,8 +301,13 @@
     body.querySelectorAll(".cc-in").forEach((input) => input.oninput = () => {
       rows[Number(input.closest("[data-i]").dataset.i)][input.dataset.f] = input.value;
     });
+    body.querySelectorAll("[data-move]").forEach((b) => b.onclick = () => {
+      const i = Number(b.dataset.move), j = i + Number(b.dataset.by);
+      [rows[i], rows[j]] = [rows[j], rows[i]];
+      render();
+    });
     body.querySelectorAll("[data-remove]").forEach((b) => b.onclick = () => { rows.splice(Number(b.dataset.remove), 1); render(); });
-    el("cc-add").onclick = () => { rows.push(isColl ? { pattern: rows.length ? rows[rows.length - 1].pattern : "", ja: "", en: "" } : { ja: "", en: "" }); render(); };
+    el("cc-add").onclick = () => { rows.push(isColl ? { pattern: rows.length ? rows[rows.length - 1].pattern : "", ja: "", en: "", orig: null } : { ja: "", en: "", orig: null }); render(); };
     el("cc-reset").onclick = () => { drafts[kind] = null; render(); el("cc-msg").textContent = "Back to the current WaniKani text."; };
     el("cc-copy").onclick = () => copyRows(rows, isColl);
     el("cc-check").onclick = () => checkRows(rows, isColl);
