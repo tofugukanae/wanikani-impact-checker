@@ -1,6 +1,7 @@
 from os import getenv
 import csv
 import html
+import re
 import time
 import uuid
 from datetime import datetime
@@ -14,6 +15,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from sudachipy import dictionary, tokenizer as sudachi_tokenizer
 
 import content_checker as content_tab
+import notion_plan
 import sentence_check
 import wk_data
 import word_log
@@ -1800,7 +1802,7 @@ def clear_session_analysis_state(request: Request):
     request.session.pop("latest_export_filename", None)
 
 
-def build_dashboard_context(request, sync_message=None, sync_error=None, active_tab="movement"):
+def build_dashboard_context(request, sync_message=None, sync_error=None, active_tab="movement", plan_error=None):
     # Server-side per-session cache: the browser cookie stores only a small
     # session id, while parsed uploads/results stay scoped to that session.
     state = get_session_analysis_state(request)
@@ -1809,6 +1811,11 @@ def build_dashboard_context(request, sync_message=None, sync_error=None, active_
     context = {
         "request": request,
         "uploaded_filename": None,
+        "plan_source": None,
+        "plan_summary": None,
+        "plan_error": plan_error,
+        "notion_configured": notion_plan.is_configured(),
+        "notion_hub_url": notion_plan.HUB_URL,
         "preview_lines": [],
         "headers": [],
         "missing_headers": [],
@@ -1881,6 +1888,8 @@ def build_dashboard_context(request, sync_message=None, sync_error=None, active_
 
         context.update({
             "uploaded_filename": movement_state["filename"],
+            "plan_source": movement_state.get("source", "csv"),
+            "plan_summary": movement_state.get("summary"),
             "preview_lines": movement_state["preview_lines"],
             "headers": validation["headers"],
             "missing_headers": validation["missing_headers"],
@@ -2086,6 +2095,45 @@ async def upload_csv(request: Request, file: UploadFile = File(...)):
         filename=file.filename,
     )
     return response
+
+
+@app.get("/api/notion-projects")
+async def api_notion_projects(request: Request):
+    if not is_logged_in(request):
+        return JSONResponse({"error": "Please log in again."}, status_code=401)
+    try:
+        return {"projects": notion_plan.list_projects()}
+    except notion_plan.NotionPlanError as error:
+        return JSONResponse({"error": str(error)}, status_code=502)
+
+
+@app.post("/use-notion-project", response_class=HTMLResponse)
+async def use_notion_project(request: Request, project: str = Form("")):
+    """Movement plan from a Project in Notion's Add + Move + Hide (read only)."""
+    if not is_logged_in(request):
+        return RedirectResponse(url="/", status_code=303)
+
+    store = wk_data.store()
+
+    def current_level_of(characters, subject_type):
+        found = store.find(characters, subject_type)
+        return found[0].level if found else None
+
+    try:
+        text, summary = notion_plan.project_plan(project, current_level_of)
+    except notion_plan.NotionPlanError as error:
+        return render_dashboard_response(request, "POST /use-notion-project", plan_error=str(error))
+
+    get_session_analysis_state(request)["movement"] = {
+        "filename": project.strip(),
+        "source": "notion",
+        "summary": summary,
+        "preview_lines": text.splitlines()[:5],
+        "validation": validate_csv_text(text),
+    }
+    safe_name = re.sub(r"[^\w-]+", "-", project.strip()).strip("-") or "notion-project"
+    request.session["latest_export_filename"] = f"{safe_name}-analysis-results.csv"
+    return render_dashboard_response(request, "POST /use-notion-project")
 
 
 @app.post("/clear-results")

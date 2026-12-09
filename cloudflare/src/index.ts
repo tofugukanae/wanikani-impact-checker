@@ -13,6 +13,7 @@ interface Env {
   APP_PASSWORD: string;
   SECRET_KEY: string;
   CHECKER_SECRET: string;
+  NOTION_TOKEN?: string; // optional: reads movement plans from Add + Move + Hide
   // Settings (wrangler.jsonc "vars")
   WK_DATA_URL: string;
   CHECKER_WORDS_URL: string;
@@ -34,6 +35,7 @@ export class SentenceChecker extends Container<Env> {
       WK_DATA_TOKEN: env.CHECKER_SECRET,
       CHECKER_WORDS_URL: env.CHECKER_WORDS_URL,
       CHECKER_SECRET: env.CHECKER_SECRET,
+      NOTION_TOKEN: env.NOTION_TOKEN ?? "",
     };
   }
 }

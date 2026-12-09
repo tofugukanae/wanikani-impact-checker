@@ -299,7 +299,37 @@
         <p style="color: red;">{{ sync_error }}</p>
         {% endif %}
 
-        <h3>Upload Level Change Plan CSV</h3>
+        <h3>Movement plan</h3>
+        {% if uploaded_filename %}
+        <p style="background: #fdf6e3; border: 1px solid #e0c46c; border-radius: 8px; padding: 8px 12px;">
+          📋 <b>Using:</b>
+          {% if plan_source == "notion" %}Project <b>{{ uploaded_filename }}</b> from
+          <a href="{{ notion_hub_url }}" target="_blank" rel="noopener">Add + Move + Hide</a>
+          — {{ plan_summary.moves }} moves, {{ plan_summary.additions }} additions{% if plan_summary.skipped_done or plan_summary.skipped_no_level or plan_summary.skipped_other %}
+          <span style="color: #666;">(skipped: {% if plan_summary.skipped_done %}{{ plan_summary.skipped_done }} already done{% endif %}{% if plan_summary.skipped_no_level %}{% if plan_summary.skipped_done %}, {% endif %}{{ plan_summary.skipped_no_level }} without a 新-Level{% endif %}{% if plan_summary.skipped_other %}{% if plan_summary.skipped_done or plan_summary.skipped_no_level %}, {% endif %}{{ plan_summary.skipped_other }} hide/other{% endif %})</span>{% endif %}
+          {% else %}CSV file <b>{{ uploaded_filename }}</b>{% endif %}
+        </p>
+        {% endif %}
+
+        <h4>From Notion (Add + Move + Hide)</h4>
+        {% if notion_configured %}
+        <form action="/use-notion-project" method="post" data-loading-form
+          data-loading-message="Reading the project from Notion. This may take a few seconds.">
+          <input name="project" list="notion-projects" placeholder="Project name" required style="width: 280px;" autocomplete="off" />
+          <datalist id="notion-projects"></datalist>
+          <button type="submit" data-processing-text="Loading...">Use this project</button>
+          <span class="upload-status" aria-live="polite"></span>
+        </form>
+        <p style="color: #666; font-size: 13px;">Uses the project's Additions and Movements that have a 新-Level and aren't done yet.
+          Read only: nothing is changed in Notion.</p>
+        {% else %}
+        <p style="color: #666;">Notion isn't connected here (NOTION_TOKEN is not set). Use a CSV instead.</p>
+        {% endif %}
+        {% if plan_error %}
+        <p style="color: red;">{{ plan_error }}</p>
+        {% endif %}
+
+        <h4>Or upload a CSV</h4>
         <form action="/upload" method="post" enctype="multipart/form-data" data-loading-form
           data-loading-message="Processing CSV. This may take a few seconds.">
           <input type="file" name="file" accept=".csv" required />
@@ -307,22 +337,6 @@
           <span class="upload-status" aria-live="polite"></span>
         </form>
 
-        {% if uploaded_filename %}
-        <p>Uploaded file: {{ uploaded_filename }}</p>
-        {% endif %}
-
-        <h3>Upload Collocations CSV</h3>
-        <p>Active movement-plan items: {{ movement_candidate_count or 0 }}</p>
-        <form action="/upload-collocations-ui" method="post" enctype="multipart/form-data" data-loading-form
-          data-loading-message="Processing CSV. This may take a few seconds.">
-          <input type="file" name="file" accept=".csv" required />
-          <button type="submit" data-processing-text="Processing...">Upload</button>
-          <span class="upload-status" aria-live="polite"></span>
-        </form>
-
-        {% if collocations_uploaded_filename %}
-        <p>Uploaded file: {{ collocations_uploaded_filename }}</p>
-        {% endif %}
 
         {% if has_current_results %}
         <form action="/clear-results" method="post">
@@ -330,129 +344,6 @@
         </form>
         {% endif %}
       </section>
-
-      {% if collocations_uploaded_filename %}
-      <h3>Collocation analysis results</h3>
-      <p>Flagged collocations: {{ collocation_result_count }}</p>
-      <p>Total rows: {{ collocations_total_row_count }}</p>
-      <p>Valid rows: {{ collocations_valid_row_count }}</p>
-      <p>Blocking errors: {{ collocations_blocking_error_count }}</p>
-
-      {% if collocation_error %}
-      <p style="color: red;">{{ collocation_error }}</p>
-      {% endif %}
-
-      {% if collocation_results %}
-      <div class="results-actions">
-        <form class="inline-form" action="/export-collocations" method="post">
-          <button type="submit">Export collocations CSV</button>
-        </form>
-        <button type="button" onclick="copyTableForNotion('collocation-results-table', 'collocation-copy-status')">Copy
-          collocations</button>
-        <span id="collocation-copy-status" class="status-text"></span>
-      </div>
-
-      <table id="collocation-results-table" class="result-table" border="1" cellpadding="6">
-        <colgroup>
-          <col style="width: 16%;" />
-          <col style="width: 14%;" />
-          <col style="width: 10%;" />
-          <col style="width: 32%;" />
-          <col style="width: 28%;" />
-        </colgroup>
-        <thead>
-          <tr>
-            <th>Above-Level Item</th>
-            <th>Used In</th>
-            <th>Error Type</th>
-            <th>Collocation (JP)</th>
-            <th>Collocation (EN)</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for result in collocation_results %}
-          <tr>
-            <td>{{ result.changed_item_display }}</td>
-            <td>
-              {% if result.admin_url %}
-              <a href="{{ result.admin_url }}" target="_blank" rel="noopener noreferrer">{{ result.used_in_display
-                }}</a>
-              {% else %}
-              {{ result.used_in_display }}
-              {% endif %}
-            </td>
-            <td>{{ {"newly_broken": "NEW", "already_broken": "EXISTING"}.get(result.result_type, result.result_type) }}
-            </td>
-            <td>{{ result.sentence_ja_highlighted|safe }}</td>
-            <td>{{ result.sentence_en }}</td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-      {% endif %}
-
-      {% if collocations_uploaded_filename %}
-      <details style="margin-top: 16px;">
-        <summary><strong>Show collocation validation details</strong></summary>
-
-        <h3>Validation summary</h3>
-        <p>Total rows: {{ collocations_total_row_count }}</p>
-        <p>Valid rows: {{ collocations_valid_row_count }}</p>
-        <p>Blocking errors: {{ collocations_blocking_error_count }}</p>
-
-        {% if collocations_missing_headers %}
-        <p style="color: red;">Missing required headers:</p>
-        <ul>
-          {% for header in collocations_missing_headers %}
-          <li>{{ header }}</li>
-          {% endfor %}
-        </ul>
-        {% endif %}
-
-        {% if collocations_validated_rows %}
-        <h3>Validated collocation rows</h3>
-        <p>Showing first {{ collocations_validated_rows|length }} rows.</p>
-        {% if collocations_validation_omitted_count %}
-        <p>{{ collocations_validation_omitted_count }} additional rows are not shown to keep the page responsive.</p>
-        {% endif %}
-        <table border="1" cellpadding="6">
-          <thead>
-            <tr>
-              <th>Line</th>
-              <th>Collocation ID</th>
-              <th>Subject ID</th>
-              <th>Used In Item</th>
-              <th>Subject</th>
-              <th>Subject Level</th>
-              <th>Pattern</th>
-              <th>Japanese</th>
-              <th>English</th>
-              <th>Status</th>
-              <th>Message</th>
-            </tr>
-          </thead>
-          <tbody>
-            {% for row in collocations_validated_rows %}
-            <tr>
-              <td>{{ row.line_number }}</td>
-              <td>{{ row.collocation_id }}</td>
-              <td>{{ row.subject_id_raw }}</td>
-              <td>{{ row.used_in_item }}</td>
-              <td>{{ row.subject_characters }}</td>
-              <td>{{ row.subject_level }}</td>
-              <td>{{ row.pattern_of_use }}</td>
-              <td>{{ row.japanese }}</td>
-              <td>{{ row.english }}</td>
-              <td>{{ row.status }}</td>
-              <td>{{ row.message }}</td>
-            </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-        {% endif %}
-      </details>
-      {% endif %}
-      {% endif %}
 
       {% if uploaded_filename %}
       <h2>Results</h2>
@@ -684,6 +575,17 @@
         }
       });
     });
+
+    const projectList = document.getElementById("notion-projects");
+    if (projectList) {
+      fetch("/api/notion-projects").then((r) => r.json()).then((data) => {
+        (data.projects || []).forEach((name) => {
+          const option = document.createElement("option");
+          option.value = name;
+          projectList.appendChild(option);
+        });
+      }).catch(() => {});
+    }
 
     async function copyContentCheckerCellForNotion() {
       const textarea = document.getElementById("content-notion-copy-text");

@@ -2,8 +2,12 @@
 
 Two tools for WaniKani editors:
 
-- **Impact checker**: upload a level-movement CSV and see which context
-  sentences, collocations and mnemonics are affected.
+- **Impact checker**: choose a movement plan and see which context
+  sentences, collocations and mnemonics are affected. The plan comes from
+  either a **Project in Notion's "Add + Move + Hide"** (type its name; read
+  only, needs `NOTION_TOKEN`) or an uploaded CSV. The page shows which one
+  is in use. From Notion it uses Additions and Movements that have a
+  新-Level and aren't done yet.
 - **Content Checker** (one tab): search a subject (characters, meaning,
   WaniKani link or ID), then pick a content type:
   - Meaning / Reading (mnemonic + hint): loads the current text, shown as
