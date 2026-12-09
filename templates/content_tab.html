@@ -28,6 +28,7 @@
   .cc-ok { color: #2e7d32; } .cc-warn { color: #b26a00; } .cc-note { color: #1565c0; }
   .cc-sentence { border: 1px solid #ddd; border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; }
   .cc-later { background: #fdf0d5; border-radius: 3px; padding: 0 2px; }
+  .cc-in { font-size: 14px; padding: 6px 8px; border: 1px solid #bbb; border-radius: 6px; }
 </style>
 
 <h1>Content Checker</h1>
@@ -62,6 +63,7 @@
   let view = "colors";          // "colors" or "tags"
   let texts = {};               // field key → current markup (edited)
   let freeText = "";
+  let drafts = {};              // "sentences" / "collocations" → edited rows
 
   async function api(url, options) {
     const response = await fetch(url, options);
@@ -141,6 +143,7 @@
     try {
       subject = await api(`/api/subjects/${id}`);
       texts = {};
+      drafts = {};
       Object.values(subject.fields).flat().forEach((f) => texts[f.key] = f.text);
       const type = el("cc-type");
       if (type.value === "free" || !available(type.value)) type.value = TYPE_ORDER.find(available) || "free";
@@ -265,26 +268,81 @@
       `<div class="cc-res"><span class="cc-ic cc-${kind}">${icon[kind]}</span><div><div>${title}</div>${detail ? `<div class="cc-sub">${detail}</div>` : ""}</div></div>`).join("") + `</div>`;
   }
 
-  async function renderJapaneseList(body, title, rows) {
-    if (!rows.length) { body.innerHTML = `<p class="cc-sub">This subject has no ${title.toLowerCase()} yet.</p>`; return; }
-    body.innerHTML = `<p class="cc-sub">${esc(title)} of ${esc(subject.characters)}, checked against level ${subject.level}. Words taught later are marked.</p>` +
-      rows.map((r, i) => `<div class="cc-sentence">${r.heading ? `<div class="cc-label" style="margin-top: 0;">${esc(r.heading)}</div>` : ""}
-        <div style="font-size: 16px;">${esc(r.ja)}</div><div class="cc-sub">${esc(r.en)}</div><div id="cc-s${i}" class="cc-sub">Checking…</div></div>`).join("");
+  // --- Context sentences and collocations: editable drafts ----------------
+
+  function currentRows(kind) {
+    if (kind === "sentences") return subject.sentences.map((r) => ({ ja: r.ja, en: r.en }));
+    return subject.collocations.flatMap((p) => p.collocations.map((c) => ({ pattern: p.name, ja: c.ja, en: c.en })));
+  }
+
+  function renderDrafts(body, kind) {
+    const isColl = kind === "collocations";
+    const title = isColl ? "Collocations" : "Context sentences";
+    if (!drafts[kind]) drafts[kind] = currentRows(kind);
+    const rows = drafts[kind];
+    const current = currentRows(kind);
+    body.innerHTML = `<p class="cc-sub">Draft ${title.toLowerCase()} for ${esc(subject.characters)}, filled with the current WaniKani text. Edit, add or remove rows, then Check (words taught after level ${subject.level} are marked).</p>` +
+      rows.map((r, i) => {
+        const before = current[i];
+        const changed = !before || before.ja !== r.ja || before.en !== r.en || (isColl && before.pattern !== r.pattern);
+        return `<div class="cc-sentence" data-i="${i}">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+            <span class="cc-label" style="margin: 0;">${isColl ? "Collocation" : "Sentence"} #${i + 1}${changed ? ` <span class="cc-later" style="font-weight: normal;">${before ? "edited" : "new"}</span>` : ""}</span>
+            <button type="button" data-remove="${i}" title="Remove this row">✕</button></div>
+          ${isColl ? `<input class="cc-in" data-f="pattern" value="${esc(r.pattern)}" placeholder="Pattern of use (e.g. 〜の向こう)" style="width: 100%; box-sizing: border-box; margin-top: 6px;">` : ""}
+          <input class="cc-in" data-f="ja" value="${esc(r.ja)}" placeholder="Japanese" lang="ja" style="width: 100%; box-sizing: border-box; margin-top: 6px; font-size: 16px;">
+          <input class="cc-in" data-f="en" value="${esc(r.en)}" placeholder="English" style="width: 100%; box-sizing: border-box; margin-top: 6px;">
+          ${changed && before ? `<div class="cc-sub" style="margin-top: 4px;">Current: ${isColl ? esc(before.pattern) + " · " : ""}${esc(before.ja)} / ${esc(before.en)}</div>` : ""}
+          <div id="cc-s${i}" class="cc-sub" style="margin-top: 4px;"></div></div>`;
+      }).join("") +
+      `<div class="cc-actions"><button type="button" id="cc-add">+ Add ${isColl ? "collocation" : "sentence"}</button><button type="button" id="cc-reset">Reset to current</button><button type="button" id="cc-copy">Copy for Notion</button><button type="button" id="cc-check">Check</button></div>
+       <div id="cc-msg" class="cc-sub" style="text-align: right; min-height: 18px;"></div>`;
+    body.querySelectorAll(".cc-in").forEach((input) => input.oninput = () => {
+      rows[Number(input.closest("[data-i]").dataset.i)][input.dataset.f] = input.value;
+    });
+    body.querySelectorAll("[data-remove]").forEach((b) => b.onclick = () => { rows.splice(Number(b.dataset.remove), 1); render(); });
+    el("cc-add").onclick = () => { rows.push(isColl ? { pattern: rows.length ? rows[rows.length - 1].pattern : "", ja: "", en: "" } : { ja: "", en: "" }); render(); };
+    el("cc-reset").onclick = () => { drafts[kind] = null; render(); el("cc-msg").textContent = "Back to the current WaniKani text."; };
+    el("cc-copy").onclick = () => copyRows(rows, isColl);
+    el("cc-check").onclick = () => checkRows(rows, isColl);
+    checkRows(rows, isColl);
+  }
+
+  async function checkRows(rows, isColl) {
     for (const [i, r] of rows.entries()) {
+      const out = el(`cc-s${i}`);
+      if (!out) continue;
+      if (!r.ja.trim()) { out.textContent = ""; continue; }
+      out.textContent = "Checking…";
       try {
         const result = await api("/api/check-text", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: r.ja }) });
         const words = result.items.map((w) => w.level > subject.level ? `<span class="cc-later">⚠ ${esc(w.characters)} (${w.level})</span>` : `${esc(w.characters)} (${w.level})`);
-        el(`cc-s${i}`).innerHTML = (words.join(" · ") || "No WaniKani items found") + (result.not_on_wk ? ` · <span class="cc-note">not on WK: ${esc(result.not_on_wk).replace(/\n/g, ", ")}</span>` : "");
-      } catch (error) { el(`cc-s${i}`).textContent = error.message; }
+        const missing = !result.items.some((w) => w.id === subject.id) ? ` · <span class="cc-warn">⚠ ${esc(subject.characters)} not found</span>` : "";
+        out.innerHTML = (words.join(" · ") || "No WaniKani items found") + missing +
+          (result.not_on_wk ? ` · <span class="cc-note">not on WK: ${esc(result.not_on_wk).replace(/\n/g, ", ")}</span>` : "");
+      } catch (error) { out.textContent = error.message; }
     }
+    if (el("cc-msg")) el("cc-msg").textContent = "Checked.";
   }
 
-  function renderSentences(body) { renderJapaneseList(body, "Context sentences", subject.sentences); }
-
-  function renderCollocations(body) {
-    const rows = subject.collocations.flatMap((p) => p.collocations.map((c, i) => ({ ...c, heading: i === 0 ? p.name : "" })));
-    renderJapaneseList(body, "Collocations", rows);
+  async function copyRows(rows, isColl) {
+    const head = isColl ? ["Pattern of use", "Collocation", "English"] : ["", "Japanese", "English"];
+    const cells = rows.map((r, i) => isColl ? [r.pattern, r.ja, r.en] : [`Sentences #${i + 1}`, r.ja, r.en]);
+    const html = `<table><tr>${head.map((h) => `<th>${esc(h)}</th>`).join("")}</tr>` +
+      cells.map((c) => `<tr>${c.map((x) => `<td>${esc(x)}</td>`).join("")}</tr>`).join("") + `</table>`;
+    const text = [head, ...cells].map((c) => c.join("\t")).join("\n");
+    try {
+      await navigator.clipboard.write([new ClipboardItem({
+        "text/html": new Blob([html], { type: "text/html" }),
+        "text/plain": new Blob([text], { type: "text/plain" }),
+      })]);
+      el("cc-msg").textContent = "Copied as a table. Paste into Notion.";
+    } catch (error) { el("cc-msg").textContent = "Copy failed: " + error.message; }
   }
+
+  function renderSentences(body) { renderDrafts(body, "sentences"); }
+
+  function renderCollocations(body) { renderDrafts(body, "collocations"); }
 
   function renderFree(body) {
     body.innerHTML = `<p class="cc-sub">Paste any Japanese text, like the old Sentence checker. ${subject ? `Words taught after level ${subject.level} (${esc(subject.characters)}) are marked.` : ""}</p>

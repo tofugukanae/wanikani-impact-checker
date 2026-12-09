@@ -9,8 +9,10 @@ Two tools for WaniKani editors:
   - Meaning / Reading (mnemonic + hint): loads the current text, shown as
     colored code (or as tags). Edit it, paste from Notion, "Copy for Notion"
     (colors stay), and "Check" for Japanese taught after the subject's level.
-  - Context sentences / Collocations: each one is checked against the
-    subject's level (words taught later are marked).
+  - Context sentences / Collocations: draft fields filled with the current
+    text. Edit, add or remove rows, then Check: words taught after the
+    subject's level are marked, and a warning shows if the subject itself
+    isn't found. "Copy for Notion" copies them as a table.
   - Free text: the old Sentence checker. Paste Japanese text and see which
     WaniKani items it uses, and which words are not on WaniKani. It uses
     Sudachi to split words.
