@@ -287,7 +287,9 @@
       el("cc-msg").textContent = `Filled with the ticket's ${version.version}. Reset goes back to the current WaniKani text.`;
     });
     el("cc-copy").onclick = () => copyFields(fields);
-    el("cc-check").onclick = () => checkFields(fields);
+    el("cc-check").onclick = () => checkFields(fields).catch((error) => {
+      el("cc-msg").innerHTML = `<span class="cc-warn">Check failed: ${esc(error.message === "Failed to fetch" ? "the checker can't be reached. Reload the page and try again." : error.message)}</span>`;
+    });
   }
 
   function fillRow(key) {
@@ -438,8 +440,11 @@
       el("cc-msg").textContent = "Filled with the ticket's rows. Reset goes back to the current WaniKani text.";
     };
     el("cc-copy").onclick = () => copyRows(rows, isColl);
-    el("cc-check").onclick = () => checkRows(rows, isColl);
-    checkRows(rows, isColl);
+    const runRowCheck = () => checkRows(rows, isColl).catch((error) => {
+      el("cc-msg").innerHTML = `<span class="cc-warn">Check failed: ${esc(error.message)}</span>`;
+    });
+    el("cc-check").onclick = runRowCheck;
+    runRowCheck();
   }
 
   function ticketRows(kind) {
