@@ -1,0 +1,309 @@
+{# The Content Checker tab (included in dashboard.html). It talks to the JSON
+   routes /api/subjects, /api/subjects/<id> and /api/check-text in main.py. #}
+<style>
+  .cc-row { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 10px; }
+  .cc-row label { font-size: 13px; color: #555; display: flex; flex-direction: column; gap: 4px; }
+  .cc-row input, .cc-row select { font-size: 15px; padding: 6px; border: 1px solid #bbb; border-radius: 6px; }
+  .cc-hint { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; border: 1px solid #999; border-radius: 50%; font: italic bold 10px Georgia, serif; color: #666; cursor: help; vertical-align: 1px; margin-left: 3px; }
+  .cc-hint:hover { border-color: #111; color: #111; }
+  .cc-matches button { margin: 0 6px 6px 0; }
+  .cc-matches button.on, .cc-view button.on { background: #e8e8e8; }
+  .cc-info { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; background: #f3f3f1; border-radius: 8px; padding: 8px 12px; font-size: 13px; margin: 8px 0 12px; }
+  .cc-sub { font-size: 13px; color: #666; }
+  .cc-label { font-weight: bold; font-size: 13px; color: #333; margin: 10px 0 4px; }
+  .cc-editor { border: 1px solid #bbb; border-radius: 8px; padding: 12px; font-size: 15px; line-height: 1.9; min-height: 60px; white-space: pre-wrap; background: #fff; }
+  textarea.cc-editor { width: 100%; box-sizing: border-box; font: 14px/1.7 Menlo, monospace; }
+  .chip { font-family: SFMono-Regular, Menlo, monospace; font-size: 13px; padding: 1px 5px; border-radius: 4px; color: rgb(207, 81, 72); }
+  .chip-radical { background: rgba(0, 124, 215, .094); }
+  .chip-kanji { background: rgba(197, 0, 93, .086); }
+  .chip-vocabulary { background: rgba(102, 35, 197, .086); }
+  .chip-reading { background: rgba(135, 131, 120, .15); }
+  .cc-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; margin: 8px 0 4px; }
+  .cc-results { border: 1px solid #ddd; border-radius: 8px; margin-top: 6px; }
+  .cc-res { display: flex; gap: 10px; padding: 8px 12px; border-bottom: 1px solid #eee; font-size: 14px; }
+  .cc-res:last-child { border-bottom: none; }
+  .cc-ic { font-weight: bold; width: 18px; flex: none; }
+  .cc-ok { color: #2e7d32; } .cc-warn { color: #b26a00; } .cc-note { color: #1565c0; }
+  .cc-sentence { border: 1px solid #ddd; border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; }
+  .cc-later { background: #fdf0d5; border-radius: 3px; padding: 0 2px; }
+</style>
+
+<h1>Content Checker</h1>
+
+<div class="cc-row">
+  <label>Subject <span><span class="cc-hint" title="Type characters (級), a meaning (level), a WaniKani link, or a subject ID.">i</span></span>
+    <input id="cc-query" placeholder="級" style="width: 260px;" autocomplete="off">
+  </label>
+  <label>Content type
+    <select id="cc-type">
+      <option value="meaning">Meaning (mnemonic + hint)</option>
+      <option value="reading">Reading (mnemonic + hint)</option>
+      <option value="sentences">Context sentences</option>
+      <option value="collocations">Collocations</option>
+      <option value="free">Free text (no subject)</option>
+    </select>
+  </label>
+  <button id="cc-search" type="button">Search</button>
+</div>
+<div id="cc-matches" class="cc-matches"></div>
+<div id="cc-info"></div>
+<div id="cc-body"></div>
+
+<script>
+(() => {
+  const TAGS = { radical: "blue_background", kanji: "pink_background", vocabulary: "purple_background", reading: "gray_background" };
+  const BY_COLOR = { blue_background: "radical", pink_background: "kanji", purple_background: "vocabulary", gray_background: "reading", default: "reading" };
+  const TYPE_ORDER = ["meaning", "reading", "sentences", "collocations", "free"];
+  const el = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  let subject = null;           // the loaded subject (from /api/subjects/<id>)
+  let view = "colors";          // "colors" or "tags"
+  let texts = {};               // field key → current markup (edited)
+  let freeText = "";
+
+  async function api(url, options) {
+    const response = await fetch(url, options);
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(body.error || `Error ${response.status}`);
+    return body;
+  }
+
+  // --- WK markup ⇄ colored code ------------------------------------------
+
+  function markupToHtml(markup) {
+    // <kanji>x</kanji> → colored code; <ja>x</ja> → plain text (tag kept).
+    return esc(markup)
+      .replace(/&lt;(radical|kanji|vocabulary|reading)&gt;([\s\S]*?)&lt;\/\1&gt;/g, (m, tag, inner) => `<span class="chip chip-${tag}" data-tag="${tag}">${inner}</span>`)
+      .replace(/&lt;ja&gt;([\s\S]*?)&lt;\/ja&gt;/g, (m, inner) => `<span data-tag="ja">${inner}</span>`);
+  }
+
+  function nodeToMarkup(node) {
+    // Turns the editor (or HTML pasted from Notion) back into WK markup.
+    let out = "";
+    node.childNodes.forEach((child, index) => {
+      if (child.nodeType === Node.TEXT_NODE) { out += child.textContent; return; }
+      if (child.nodeType !== Node.ELEMENT_NODE) return;
+      const name = child.nodeName.toLowerCase();
+      if (name === "br") { out += "\n"; return; }
+      const tag = child.dataset?.tag || tagFromNotion(child);
+      const blockStart = ["div", "p"].includes(name) && index > 0 ? (name === "p" ? "\n\n" : "\n") : "";
+      if (tag) { out += blockStart + `<${tag}>` + child.textContent + `</${tag}>`; return; }
+      out += blockStart + nodeToMarkup(child);
+    });
+    return out;
+  }
+
+  function tagFromNotion(element) {
+    // Notion copies colored code as <span data-notion-highlight="pink_background">,
+    // other apps as <mark class="highlight-…"><code> or plain <code>.
+    const highlight = element.getAttribute("data-notion-highlight");
+    if (highlight && BY_COLOR[highlight]) return BY_COLOR[highlight];
+    const markClass = [...(element.classList || [])].find((c) => c.startsWith("highlight-"));
+    if (markClass && element.querySelector("code")) return BY_COLOR[markClass.slice(10)] || null;
+    if (element.nodeName === "CODE") return "reading";
+    const container = element.classList?.contains("notion-inline-code-container");
+    if (container) { const inner = element.querySelector("[data-notion-highlight]"); return inner ? BY_COLOR[inner.getAttribute("data-notion-highlight")] : "reading"; }
+    return null;
+  }
+
+  function markupForNotionHtml(markup) {
+    return markup.split(/\n{2,}/).map((paragraph) => "<p>" + esc(paragraph)
+      .replace(/&lt;(radical|kanji|vocabulary|reading)&gt;([\s\S]*?)&lt;\/\1&gt;/g, (m, tag, inner) => `<mark class="highlight-${TAGS[tag]}"><code>${inner}</code></mark>`)
+      .replace(/&lt;ja&gt;([\s\S]*?)&lt;\/ja&gt;/g, "$1")
+      .replace(/\n/g, "<br>") + "</p>").join("");
+  }
+
+  function plainText(markup) {
+    return markup.replace(/<\/?(radical|kanji|vocabulary|reading|ja)>/g, "");
+  }
+
+  // --- Search -------------------------------------------------------------
+
+  async function runSearch() {
+    const query = el("cc-query").value.trim();
+    el("cc-matches").innerHTML = "";
+    if (!query) return;
+    try {
+      const { results } = await api(`/api/subjects?q=${encodeURIComponent(query)}`);
+      if (!results.length) { el("cc-matches").innerHTML = `<span class="cc-sub">No subject found for “${esc(query)}”.</span>`; return; }
+      el("cc-matches").innerHTML = `<span class="cc-sub">${results.length === 1 ? "One match:" : "Pick one:"}</span> ` + results.map((r) =>
+        `<button type="button" data-id="${r.id}">${esc(r.type_label)} ${esc(r.characters || r.meaning)} (L${r.level}) · ${esc(r.meaning)}</button>`).join("");
+      el("cc-matches").querySelectorAll("button").forEach((b) => b.onclick = () => loadSubject(Number(b.dataset.id), b));
+      if (results.length === 1) loadSubject(results[0].id, el("cc-matches").querySelector("button"));
+    } catch (error) { el("cc-matches").textContent = error.message; }
+  }
+
+  async function loadSubject(id, button) {
+    el("cc-matches").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b === button));
+    try {
+      subject = await api(`/api/subjects/${id}`);
+      texts = {};
+      Object.values(subject.fields).flat().forEach((f) => texts[f.key] = f.text);
+      const type = el("cc-type");
+      if (type.value === "free" || !available(type.value)) type.value = TYPE_ORDER.find(available) || "free";
+      renderInfo(); render();
+    } catch (error) { el("cc-info").textContent = error.message; }
+  }
+
+  function available(type) {
+    if (type === "free") return true;
+    if (!subject) return false;
+    if (type === "sentences") return subject.sentences.length > 0 || ["vocabulary", "kana_vocabulary"].includes(subject.type);
+    if (type === "collocations") return ["vocabulary", "kana_vocabulary"].includes(subject.type);
+    return Boolean(subject.fields[type]);
+  }
+
+  function renderInfo() {
+    if (!subject) { el("cc-info").innerHTML = ""; return; }
+    const s = subject;
+    const comps = s.components.length ? `<span class="cc-sub">${s.type === "kanji" ? "Radicals" : "Components"}: ` + s.components.map((c) =>
+      `<span class="chip chip-${c.type === "radical" ? "radical" : c.type === "kanji" ? "kanji" : "vocabulary"}">${esc(c.meaning.toLowerCase())}</span> ${esc(c.characters)}`).join(" · ") + "</span>" : "";
+    const readings = s.readings.filter((r) => ["primary", "alternative"].includes(r.kind));
+    el("cc-info").innerHTML = `<div class="cc-info"><span style="font-size: 22px;">${esc(s.characters || "(image)")}</span>
+      <span>${esc(s.type_label)} · Level ${s.level}</span>${comps}
+      <span class="cc-sub">Meanings: ${s.meanings.map((m) => esc(m.text)).join(", ")}</span>
+      ${readings.length ? `<span class="cc-sub">Readings: ${readings.map((r) => esc(r.text) + (r.type ? ` (${esc(r.type)})` : "")).join(", ")}</span>` : ""}
+      <a href="${esc(s.admin_url)}" target="_blank" class="cc-sub">WK Admin ↗</a></div>`;
+  }
+
+  // --- Content types ------------------------------------------------------
+
+  function render() {
+    const type = el("cc-type").value;
+    const body = el("cc-body");
+    if (type === "free") return renderFree(body);
+    if (!subject) { body.innerHTML = `<p class="cc-sub">Search for a subject first, or choose “Free text”.</p>`; return; }
+    if (!available(type)) { body.innerHTML = `<p class="cc-sub">${esc(subject.type_label)} subjects have no ${type === "reading" ? "reading content" : type}. Choose another content type.</p>`; return; }
+    if (type === "sentences") return renderSentences(body);
+    if (type === "collocations") return renderCollocations(body);
+    renderFields(body, subject.fields[type]);
+  }
+
+  function renderFields(body, fields) {
+    body.innerHTML = `<div style="display: flex; justify-content: space-between; align-items: center;">
+        <span class="cc-sub">Current WaniKani text. Edit it, or paste from Notion (colors are kept).</span>
+        <span class="cc-view"><button type="button" data-view="colors">Colors</button><button type="button" data-view="tags">Tags</button></span></div>` +
+      fields.map((f) => `<div class="cc-label">${esc(f.label)}</div>` + (view === "tags"
+        ? `<textarea class="cc-editor" data-key="${f.key}" rows="5">${esc(texts[f.key])}</textarea>`
+        : `<div class="cc-editor" contenteditable="true" data-key="${f.key}">${markupToHtml(texts[f.key])}</div>`)).join("") +
+      `<div class="cc-actions"><button type="button" id="cc-reset">Reset to current</button><button type="button" id="cc-copy">Copy for Notion</button><button type="button" id="cc-check">Check</button></div>
+       <div id="cc-msg" class="cc-sub" style="text-align: right; min-height: 18px;"></div><div id="cc-results"></div>`;
+    body.querySelectorAll(".cc-view button").forEach((b) => {
+      b.classList.toggle("on", b.dataset.view === view);
+      b.onclick = () => { saveEditors(); view = b.dataset.view; render(); };
+    });
+    body.querySelectorAll("[contenteditable]").forEach((editor) => editor.addEventListener("paste", onPaste));
+    el("cc-reset").onclick = () => { fields.forEach((f) => texts[f.key] = f.text); render(); el("cc-msg").textContent = "Back to the current WaniKani text."; };
+    el("cc-copy").onclick = () => copyFields(fields);
+    el("cc-check").onclick = () => checkFields(fields);
+  }
+
+  function saveEditors() {
+    document.querySelectorAll("#cc-body .cc-editor[data-key]").forEach((editor) => {
+      texts[editor.dataset.key] = editor.nodeName === "TEXTAREA" ? editor.value : nodeToMarkup(editor);
+    });
+  }
+
+  function onPaste(event) {
+    const html = event.clipboardData.getData("text/html");
+    const plain = event.clipboardData.getData("text/plain");
+    event.preventDefault();
+    let markup = plain;
+    if (html) {
+      const doc = new DOMParser().parseFromString(html, "text/html");
+      markup = nodeToMarkup(doc.body).replace(/^\n+/, "");
+    }
+    document.execCommand("insertHTML", false, markupToHtml(markup));
+  }
+
+  async function copyFields(fields) {
+    saveEditors();
+    const parts = fields.map((f) => texts[f.key]).filter(Boolean);
+    const html = parts.map(markupForNotionHtml).join("");
+    try {
+      await navigator.clipboard.write([new ClipboardItem({
+        "text/html": new Blob([html], { type: "text/html" }),
+        "text/plain": new Blob([parts.map(plainText).join("\n\n")], { type: "text/plain" }),
+      })]);
+      el("cc-msg").textContent = "Copied. Paste into Notion: the colors stay.";
+    } catch (error) { el("cc-msg").textContent = "Copy failed: " + error.message; }
+  }
+
+  async function checkFields(fields) {
+    saveEditors();
+    el("cc-msg").textContent = "Checking…";
+    const groups = [];
+    for (const f of fields) {
+      const japanese = [...(texts[f.key] || "").matchAll(/<ja>([\s\S]*?)<\/ja>/g)].map((m) => m[1]).join("\n");
+      const rows = [];
+      if (japanese) {
+        const result = await api("/api/check-text", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: japanese }) });
+        rows.push(...laterRows(result));
+      } else rows.push(["ok", "No Japanese in this text", ""]);
+      groups.push([f.label, rows]);
+    }
+    el("cc-results").innerHTML = groups.map(([label, rows]) => `<div class="cc-label">${esc(label)}</div>` + resultsBox(rows)).join("") +
+      `<p class="cc-sub">More checks (radical order, meanings, quotes, reading keyword…) are coming next.</p>`;
+    el("cc-msg").textContent = "Checked.";
+  }
+
+  function laterRows(result) {
+    const later = result.items.filter((i) => i.level > subject.level);
+    const rows = later.length
+      ? [["warn", `Japanese taught after level ${subject.level}`, later.map((i) => `${esc(i.characters)} (level ${i.level})`).join(", ")]]
+      : [["ok", `No Japanese taught after level ${subject.level}`, ""]];
+    if (result.not_on_wk) rows.push(["note", "Not on WaniKani", esc(result.not_on_wk).replace(/\n/g, ", ")]);
+    return rows;
+  }
+
+  function resultsBox(rows) {
+    const icon = { ok: "✓", warn: "⚠", note: "ℹ" };
+    return `<div class="cc-results">` + rows.map(([kind, title, detail]) =>
+      `<div class="cc-res"><span class="cc-ic cc-${kind}">${icon[kind]}</span><div><div>${title}</div>${detail ? `<div class="cc-sub">${detail}</div>` : ""}</div></div>`).join("") + `</div>`;
+  }
+
+  async function renderJapaneseList(body, title, rows) {
+    if (!rows.length) { body.innerHTML = `<p class="cc-sub">This subject has no ${title.toLowerCase()} yet.</p>`; return; }
+    body.innerHTML = `<p class="cc-sub">${esc(title)} of ${esc(subject.characters)}, checked against level ${subject.level}. Words taught later are marked.</p>` +
+      rows.map((r, i) => `<div class="cc-sentence">${r.heading ? `<div class="cc-label" style="margin-top: 0;">${esc(r.heading)}</div>` : ""}
+        <div style="font-size: 16px;">${esc(r.ja)}</div><div class="cc-sub">${esc(r.en)}</div><div id="cc-s${i}" class="cc-sub">Checking…</div></div>`).join("");
+    for (const [i, r] of rows.entries()) {
+      try {
+        const result = await api("/api/check-text", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: r.ja }) });
+        const words = result.items.map((w) => w.level > subject.level ? `<span class="cc-later">⚠ ${esc(w.characters)} (${w.level})</span>` : `${esc(w.characters)} (${w.level})`);
+        el(`cc-s${i}`).innerHTML = (words.join(" · ") || "No WaniKani items found") + (result.not_on_wk ? ` · <span class="cc-note">not on WK: ${esc(result.not_on_wk).replace(/\n/g, ", ")}</span>` : "");
+      } catch (error) { el(`cc-s${i}`).textContent = error.message; }
+    }
+  }
+
+  function renderSentences(body) { renderJapaneseList(body, "Context sentences", subject.sentences); }
+
+  function renderCollocations(body) {
+    const rows = subject.collocations.flatMap((p) => p.collocations.map((c, i) => ({ ...c, heading: i === 0 ? p.name : "" })));
+    renderJapaneseList(body, "Collocations", rows);
+  }
+
+  function renderFree(body) {
+    body.innerHTML = `<p class="cc-sub">Paste any Japanese text, like the old Sentence checker. ${subject ? `Words taught after level ${subject.level} (${esc(subject.characters)}) are marked.` : ""}</p>
+      <textarea id="cc-free" class="cc-editor" rows="8">${esc(freeText)}</textarea>
+      <div class="cc-actions"><button type="button" id="cc-free-check">Check</button></div><div id="cc-free-results"></div>`;
+    el("cc-free").oninput = (e) => freeText = e.target.value;
+    el("cc-free-check").onclick = async () => {
+      el("cc-free-results").innerHTML = `<p class="cc-sub">Checking…</p>`;
+      try {
+        const result = await api("/api/check-text", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: freeText, log: true }) });
+        const detected = esc(result.detected_items || "No items detected").replace(/\(([0-9]+)\)/g, (m, level) => subject && Number(level) > subject.level ? `<span class="cc-later">(${level}) ⚠</span>` : m);
+        el("cc-free-results").innerHTML = `<div class="cc-label">Detected items</div><div class="cc-sentence" style="white-space: pre-line;">${detected}</div>` +
+          (result.not_on_wk ? `<div class="cc-label">Not on WK</div><div class="cc-sentence" style="white-space: pre-line;">${esc(result.not_on_wk)}</div>` : "") +
+          `<div class="cc-actions"><button type="button" id="cc-free-copy">Copy for Notion cell</button></div>`;
+        el("cc-free-copy").onclick = () => navigator.clipboard.writeText(result.detected_items || "");
+      } catch (error) { el("cc-free-results").textContent = error.message; }
+    };
+  }
+
+  el("cc-search").onclick = runSearch;
+  el("cc-query").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); runSearch(); } });
+  el("cc-type").onchange = () => { saveEditors(); render(); };
+  render();
+})();
+</script>

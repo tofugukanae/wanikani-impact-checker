@@ -273,7 +273,7 @@
     <a class="{% if active_tab != 'sentence' %}active{% endif %}" href="#movement-checker-section"
       data-tab-target="movement-checker-section">Level Movement Checker</a>
     <a class="{% if active_tab == 'sentence' %}active{% endif %}" href="#sentence-checker-section"
-      data-tab-target="sentence-checker-section">Sentence Level Checker</a>
+      data-tab-target="sentence-checker-section">Content Checker</a>
   </nav>
 
   <main>
@@ -625,49 +625,7 @@
 
     <section id="sentence-checker-section" class="checker-section sentence-checker-area" {% if active_tab !='sentence'
       %}hidden{% endif %}>
-      <h1>Sentence Level Checker</h1>
-
-      <form action="/content-checker/analyze" method="post">
-        <textarea name="input_text" rows="8" required>{{ input_text }}</textarea>
-        <div style="margin-top: 8px;">
-          <button type="submit">Analyze</button>
-        </div>
-      </form>
-
-      {% if has_current_results %}
-      <form action="/clear-results" method="post">
-        <button type="submit">Clear current results</button>
-      </form>
-      {% endif %}
-
-      {% if result %}
-      <h2>Results</h2>
-      <div class="results-actions">
-        <button type="button" onclick="copyContentCheckerCellForNotion()">Copy for Notion Cell</button>
-        <span id="content-copy-status" class="status-text"></span>
-      </div>
-
-      <table id="content-results-table" border="1" cellpadding="6">
-        <thead>
-          <tr>
-            <th>Detected Items</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td style="white-space: pre-line;">{{ result.detected_items }}</td>
-          </tr>
-        </tbody>
-      </table>
-
-      {% if result.not_on_wk_display %}
-      <h3>Not on WK</h3>
-      <div class="not-on-wk-box">{{ result.not_on_wk_display }}</div>
-      {% endif %}
-
-      <textarea id="content-notion-copy-text"
-        style="position:absolute; left:-9999px; top:-9999px;">{{ result.detected_items }}</textarea>
-      {% endif %}
+      {% include "content_tab.html" %}
     </section>
 
     <hr />

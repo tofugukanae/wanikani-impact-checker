@@ -8,11 +8,12 @@ from io import StringIO
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, Form, Request, UploadFile, File
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 from sudachipy import dictionary, tokenizer as sudachi_tokenizer
 
+import content_checker as content_tab
 import sentence_check
 import wk_data
 import word_log
@@ -2179,6 +2180,48 @@ async def export_support_content(request: Request):
         build_support_results_csv(context["support_results"]),
         "support-content-results.csv",
     )
+
+
+# --- Content Checker (JSON for the page's JavaScript) ------------------------
+
+
+@app.get("/api/subjects")
+async def api_search_subjects(request: Request, q: str = ""):
+    if not is_logged_in(request):
+        return JSONResponse({"error": "Please log in again."}, status_code=401)
+    return {"results": content_tab.search(wk_data.store(), q)}
+
+
+@app.get("/api/subjects/{subject_id}")
+async def api_subject(request: Request, subject_id: int):
+    if not is_logged_in(request):
+        return JSONResponse({"error": "Please log in again."}, status_code=401)
+    view = content_tab.subject_view(wk_data.store(), subject_id)
+    if not view:
+        return JSONResponse({"error": "Subject not found."}, status_code=404)
+    return view
+
+
+@app.post("/api/check-text")
+async def api_check_text(request: Request):
+    """Japanese words in a text (the Sentence checker). Body: {"text", "log"}."""
+    if not is_logged_in(request):
+        return JSONResponse({"error": "Please log in again."}, status_code=401)
+    body = await request.json()
+    text = str(body.get("text") or "")[:20000]
+    result = analyze_new_content_text(text, log_words=bool(body.get("log")))
+    if not result:
+        return {"detected_items": "", "not_on_wk": "", "items": []}
+
+    def item(subject, kind):
+        return {"characters": subject.characters, "level": subject.level, "type": kind, "id": subject.subject_id}
+
+    return {
+        "detected_items": result["detected_items"],
+        "not_on_wk": result["not_on_wk_display"],
+        "items": [item(s, "vocabulary") for s in result["vocabulary_items"]]
+        + [item(s, "kanji") for s in result["kanji_items"]],
+    }
 
 
 # For the server (Cloudflare Container): is the app up? No login needed.

@@ -4,8 +4,16 @@ Two tools for WaniKani editors:
 
 - **Impact checker**: upload a level-movement CSV and see which context
   sentences, collocations and mnemonics are affected.
-- **Sentence checker**: paste Japanese text and see which WaniKani items it
-  uses, and which words are not on WaniKani. It uses Sudachi to split words.
+- **Content Checker** (one tab): search a subject (characters, meaning,
+  WaniKani link or ID), then pick a content type:
+  - Meaning / Reading (mnemonic + hint): loads the current text, shown as
+    colored code (or as tags). Edit it, paste from Notion, "Copy for Notion"
+    (colors stay), and "Check" for Japanese taught after the subject's level.
+  - Context sentences / Collocations: each one is checked against the
+    subject's level (words taught later are marked).
+  - Free text: the old Sentence checker. Paste Japanese text and see which
+    WaniKani items it uses, and which words are not on WaniKani. It uses
+    Sudachi to split words.
 
 ## WaniKani data
 
