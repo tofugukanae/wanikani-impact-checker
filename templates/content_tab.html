@@ -128,10 +128,11 @@
     try {
       const { results } = await api(`/api/subjects?q=${encodeURIComponent(query)}`);
       if (!results.length) { el("cc-matches").innerHTML = `<span class="cc-sub">No subject found for “${esc(query)}”.</span>`; return; }
-      el("cc-matches").innerHTML = `<span class="cc-sub">${results.length === 1 ? "One match:" : "Pick one:"}</span> ` + results.map((r) =>
+      el("cc-matches").innerHTML = `<span class="cc-sub">${results.length === 1 ? "One match:" : "Matches:"}</span> ` + results.map((r) =>
         `<button type="button" data-id="${r.id}">${esc(r.type_label)} ${esc(r.characters || r.meaning)} (L${r.level}) · ${esc(r.meaning)}</button>`).join("");
       el("cc-matches").querySelectorAll("button").forEach((b) => b.onclick = () => loadSubject(Number(b.dataset.id), b));
-      if (results.length === 1) loadSubject(results[0].id, el("cc-matches").querySelector("button"));
+      const exact = results.filter((r) => r.characters === query);
+      if (results.length === 1 || exact.length === 1) loadSubject((exact[0] || results[0]).id, el("cc-matches").querySelector(`button[data-id="${(exact[0] || results[0]).id}"]`));
     } catch (error) { el("cc-matches").textContent = error.message; }
   }
 
