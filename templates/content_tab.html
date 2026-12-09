@@ -224,7 +224,7 @@
       const doc = new DOMParser().parseFromString(html, "text/html");
       markup = nodeToMarkup(doc.body).replace(/^\n+/, "");
     }
-    document.execCommand("insertHTML", false, markupToHtml(markup));
+    document.execCommand("insertHTML", false, markupToHtml(straight(markup)));
   }
 
   async function copyFields(fields) {
@@ -537,6 +537,32 @@
     e.preventDefault();
     undoRedo(editor, key === "y" || e.shiftKey ? 1 : -1);
   });
+
+
+  // --- Straight quotes ------------------------------------------------------
+  // WaniKani uses straight quotes, so ‘ ’ “ ” (from typing or pasting) become ' and ".
+  const CURLY = /[\u2018\u2019\u201C\u201D]/;
+  const straight = (text) => text.replace(/[‘’]/g, "'").replace(/[“”]/g, '"');
+
+  el("cc-body").addEventListener("input", (e) => {
+    const target = e.target;
+    if (target.nodeName === "INPUT" || target.nodeName === "TEXTAREA") {
+      if (!CURLY.test(target.value)) return;
+      const { selectionStart: a, selectionEnd: b } = target;
+      target.value = straight(target.value);
+      target.setSelectionRange(a, b);
+      return;
+    }
+    const editor = target.closest?.("[contenteditable]");
+    if (!editor || !CURLY.test(editor.textContent)) return;
+    const caret = caretOffset(editor);
+    const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      if (CURLY.test(node.data)) node.data = straight(node.data);
+    }
+    placeCaret(editor, caret);
+  }, true);
 
   el("cc-search").onclick = runSearch;
   el("cc-query").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); runSearch(); } });
