@@ -12,7 +12,9 @@ An editor pastes a ticket link. This file finds:
       "CURRENT" rows are kept unless they say "remove",
     * collocations: the "Patterns of Use | Common Word Combinations |
       Translation" table.
-Versions called "#2", "#3" are read the same as "NEW 2", "NEW 3".
+Every column or row name that is not the current content (CURRENT, Meanings,
+Messages, Notes…) is a draft version: "NEW", "NEW 2", "#2", "Draft 2", "Option A"…
+("#2" is read as "NEW 2"; other names stay as written.)
 
 Colored code in Notion becomes WK markup (pink = kanji, blue = radical,
 purple = vocabulary, gray/none = reading), and Japanese text becomes <ja>…</ja>,
@@ -98,25 +100,38 @@ def markup(rich):
 
 # ---------- versions ----------
 
-def version_of(label):
-    """("NEW 3", "Adam · L mnemonic") for "NEW 3 (Adam @date) L mnemonic"; None if not a draft label.
-    "NEW" and "NEW 1" are both "NEW"; "#2" is "NEW 2"."""
+# Column / row names that are NOT a draft version (the current content, or extra info).
+NOT_A_VERSION = re.compile(
+    r"^(current|currently|now|old|before|wk|wanikani|on wk|live|meanings?|messages?|readings?|kind|type|"
+    r"notes?|comments?|memo|jp|eng|en|ja|japanese|english|translation|status|level|source|reason)$", re.I)
+
+
+def version_of(label, any_name=True):
+    """The draft version a column or row name stands for, as (name, note); None if it is the current content.
+    "NEW" and "NEW 1" are both "NEW", "#2" and "新 2" are "NEW 2". With any_name, every other name
+    that isn't the current content (e.g. "Draft 2", "Option A", "Adam's edit") is a version too,
+    named as written; the part in brackets becomes the note."""
     text = " ".join((label or "").split())
-    match = re.match(r"^(?:NEW|新)\s*(\d+)?\b(.*)$", text, re.I) or re.match(r"^#\s*(\d+)\b(.*)$", text)
-    if not match:
+    if not text:
         return None
-    number = match.group(1)
-    key = "NEW" if not number or number == "1" else f"NEW {number}"
-    rest = match.group(2).strip()
-    rest = re.sub(r"^(meanings?|messages?|readings?)\b", "", rest, flags=re.I).strip()
-    note = re.sub(r"[()]", " ", rest)
+    match = re.match(r"^(?:NEW|新)\s*(\d+)?\b(.*)$", text, re.I) or re.match(r"^#\s*(\d+)\b(.*)$", text)
+    if match:
+        number = match.group(1)
+        key = "NEW" if not number or number == "1" else f"NEW {number}"
+        rest = re.sub(r"^(meanings?|messages?|readings?)\b", "", match.group(2).strip(), flags=re.I).strip()
+    else:
+        if not any_name:
+            return None
+        head = re.sub(r"[(（].*?[)）]", "", text).strip(" :：-–→")
+        first = re.split(r"[\s:：→]", head)[0] if head else ""
+        if not head or NOT_A_VERSION.match(head) or NOT_A_VERSION.match(first) or first.lower() == "current":
+            return None
+        key = head[:40]
+        rest = " ".join(re.findall(r"[(（](.*?)[)）]", text))
+    note = re.sub(r"[()（）]", " ", rest)
     note = re.sub(r"(\d{4}-\d{2}-\d{2})T[\d:.+\-]+", r"\1", note)   # date mentions: day only
     note = " ".join(note.split())
     return key, note
-
-
-def _version_order(key):
-    return 1 if key == "NEW" else int(key.split()[1])
 
 
 # ---------- parsing ----------
@@ -164,7 +179,7 @@ class _Subject:
 
     def result(self):
         def ordered(versions):
-            return [{"version": v, **versions[v]} for v in sorted(versions, key=_version_order)]
+            return [{"version": v, **data} for v, data in versions.items()]   # in table order
         return {
             **self.summary,
             "meanings": ordered(self.meanings),
@@ -189,13 +204,23 @@ def _read_table(rows, context, in_snapshot, subject):
     if sum(1 for k in kinds if k) >= 2:
         is_reading = ("reading" in context_lower and "meaning" not in lower_header) or "reading" in lower_header.replace("readings", "reading") and "meaning" not in lower_header
         target = subject.readings if is_reading else subject.meanings
+        last_key = None
         for col, title in enumerate(header):
-            found = version_of(title)
-            if not found or col == 0:
+            if col == 0:
                 continue
-            key, note = found
             is_message_col = bool(re.search(r"message", title, re.I))
-            entry = target.setdefault(key, {"note": note, "items": []})
+            if is_message_col:
+                key = last_key          # "NEW Messages" / "Messages" belong to the column on their left
+                if not key:
+                    continue
+                entry = target[key]
+            else:
+                found = version_of(title)
+                last_key = found[0] if found else None
+                if not found:
+                    continue
+                key, note = found
+                entry = target.setdefault(key, {"note": note, "items": []})
             for row, kind in zip(cells[1:], kinds[1:]):
                 if not kind or col >= len(row):
                     continue
@@ -238,7 +263,7 @@ def _read_table(rows, context, in_snapshot, subject):
             en = plain(row[en_col]).strip() if en_col < len(row) else ""
             if not ja:
                 continue
-            is_new = version_of(label) is not None
+            is_new = version_of(label, any_name=not in_snapshot) is not None
             if in_snapshot and not is_new:
                 continue          # the snapshot's own rows are the current sentences
             if "remove" in label.lower() or "delete" in label.lower():
@@ -250,10 +275,12 @@ def _read_table(rows, context, in_snapshot, subject):
 
     # Mnemonics / explanations / hints: a row per version.
     for row, label in zip(cells, labels):
-        found = version_of(label)
+        found = version_of(label, any_name=not in_snapshot)
         if not found or len(row) < 2:
             continue
         key, note = found
+        if not re.match(r"^(NEW|新|#)", label.strip(), re.I) and _field_for(label):
+            continue   # a row named only "Meaning mnemonic" etc. is the current text
         field = _field_for(label) or _field_for(context)
         if not field:
             continue
