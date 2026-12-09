@@ -90,7 +90,7 @@
     // Turns the editor (or HTML pasted from Notion) back into WK markup.
     let out = "";
     node.childNodes.forEach((child, index) => {
-      if (child.nodeType === Node.TEXT_NODE) { out += child.textContent; return; }
+      if (child.nodeType === Node.TEXT_NODE) { out += child.textContent.replace(/\u200B/g, ""); return; }
       if (child.nodeType !== Node.ELEMENT_NODE) return;
       const name = child.nodeName.toLowerCase();
       if (name === "br") { out += "\n"; return; }
@@ -414,8 +414,11 @@
   picker.addEventListener("click", (e) => {
     const t = e.target.closest("button")?.dataset.t;
     if (!t || !pickerChip) return;
+    const editor = pickerChip.closest("[contenteditable]");
+    historyOf(editor);
     if (t === "remove") unwrapChip(pickerChip); else setTag(pickerChip, t);
     hidePicker();
+    remember(editor);
   });
 
   el("cc-body").addEventListener("keydown", (e) => {
@@ -426,7 +429,8 @@
       e.preventDefault();
       const { selectionStart: a, selectionEnd: b, value } = target;
       if (a === b) return;
-      target.value = value.slice(0, a) + "<reading>" + value.slice(a, b) + "</reading>" + value.slice(b);
+      // insertText keeps the browser's own undo (⌘Z) working in the textarea.
+      document.execCommand("insertText", false, "<reading>" + value.slice(a, b) + "</reading>");
       target.setSelectionRange(a, b + 19);
       return;
     }
@@ -436,7 +440,9 @@
     if (!sel.rangeCount) return;
     const range = sel.getRangeAt(0);
     const chip = chipOf(range.startContainer) || chipOf(range.endContainer);
-    if (chip) { hidePicker(); unwrapChip(chip); return; }
+    const editor = target.closest("[contenteditable]");
+    remember(editor);
+    if (chip) { hidePicker(); unwrapChip(chip); remember(editor); return; }
     const text = range.toString();
     if (!text.trim()) return;
     const span = document.createElement("span");
@@ -444,8 +450,13 @@
     span.textContent = text;
     range.deleteContents();
     range.insertNode(span);
-    const after = document.createRange(); after.setStartAfter(span); after.collapse(true);
+    // An invisible space after the code, so typing continues OUTSIDE the code
+    // (like Notion). nodeToMarkup removes it again.
+    const gap = document.createTextNode("\u200B");
+    span.after(gap);
+    const after = document.createRange(); after.setStart(gap, 1); after.collapse(true);
     sel.removeAllRanges(); sel.addRange(after);
+    remember(editor);
     showPicker(span);
   });
 
@@ -453,6 +464,78 @@
     if (picker.contains(e.target)) return;
     const chip = chipOf(e.target);
     if (chip) showPicker(chip); else hidePicker();
+  });
+
+
+  // --- Undo / redo (⌘Z, ⌘⇧Z) for the color editors -------------------------
+  // The browser's own undo doesn't know about ⌘E and color changes, so the
+  // editors keep their own history: one step per ⌘E, color change, paste,
+  // or short burst of typing.
+  const histories = new WeakMap();
+  const typingTimers = new WeakMap();
+
+  function caretOffset(editor) {
+    const sel = getSelection();
+    if (!sel.rangeCount || !editor.contains(sel.anchorNode)) return null;
+    const r = document.createRange();
+    r.selectNodeContents(editor);
+    r.setEnd(sel.anchorNode, sel.anchorOffset);
+    return r.toString().length;
+  }
+  function placeCaret(editor, offset) {
+    if (offset == null) return;
+    const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+    let node, left = offset;
+    while ((node = walker.nextNode())) {
+      if (left <= node.length) {
+        const r = document.createRange(); r.setStart(node, left); r.collapse(true);
+        const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+        return;
+      }
+      left -= node.length;
+    }
+  }
+  function historyOf(editor) {
+    let h = histories.get(editor);
+    if (!h) { h = { steps: [{ html: editor.innerHTML, caret: null }], index: 0 }; histories.set(editor, h); }
+    return h;
+  }
+  function remember(editor) {
+    clearTimeout(typingTimers.get(editor));
+    const h = historyOf(editor);
+    if (h.steps[h.index].html === editor.innerHTML) return;
+    h.steps.splice(h.index + 1);
+    h.steps.push({ html: editor.innerHTML, caret: caretOffset(editor) });
+    if (h.steps.length > 200) h.steps.shift();
+    h.index = h.steps.length - 1;
+  }
+  function undoRedo(editor, direction) {
+    remember(editor);
+    const h = historyOf(editor);
+    const target = h.index + direction;
+    if (target < 0 || target >= h.steps.length) return;
+    const caret = direction < 0 ? h.steps[h.index].caret ?? h.steps[target].caret : h.steps[target].caret;
+    h.index = target;
+    editor.innerHTML = h.steps[target].html;
+    hidePicker();
+    placeCaret(editor, caret);
+  }
+
+  el("cc-body").addEventListener("focusin", (e) => { if (e.target.isContentEditable) historyOf(e.target); });
+  el("cc-body").addEventListener("beforeinput", (e) => { if (e.target.isContentEditable) historyOf(e.target); });
+  el("cc-body").addEventListener("input", (e) => {
+    const editor = e.target.closest?.("[contenteditable]");
+    if (!editor) return;
+    clearTimeout(typingTimers.get(editor));
+    typingTimers.set(editor, setTimeout(() => remember(editor), 500));
+  });
+  el("cc-body").addEventListener("keydown", (e) => {
+    if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+    const key = e.key.toLowerCase();
+    const editor = e.target.closest?.("[contenteditable]");
+    if (!editor || !(key === "z" || key === "y")) return;
+    e.preventDefault();
+    undoRedo(editor, key === "y" || e.shiftKey ? 1 : -1);
   });
 
   el("cc-search").onclick = runSearch;
