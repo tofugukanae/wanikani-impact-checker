@@ -5,7 +5,9 @@
   .cc-row label { font-size: 13px; color: #555; display: flex; flex-direction: column; gap: 4px; }
   .cc-row input, .cc-row select { font-size: 15px; padding: 6px; border: 1px solid #bbb; border-radius: 6px; }
   .cc-hint { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; border: 1px solid #999; border-radius: 50%; font: italic bold 10px Georgia, serif; color: #666; cursor: help; vertical-align: 1px; margin-left: 3px; }
-  .cc-hint:hover { border-color: #111; color: #111; }
+  .cc-hint:hover, .cc-hint:focus { border-color: #111; color: #111; outline: none; }
+  .cc-hint { position: relative; }
+  .cc-hint:hover::after, .cc-hint:focus::after { content: attr(data-tip); position: absolute; left: -4px; top: 22px; width: 260px; padding: 8px 10px; background: #222; color: #fff; border-radius: 6px; font: normal 12px/1.4 Arial, sans-serif; z-index: 10; white-space: normal; text-align: left; box-shadow: 0 2px 8px rgba(0,0,0,.2); }
   .cc-matches button { margin: 0 6px 6px 0; }
   .cc-matches button.on, .cc-view button.on { background: #e8e8e8; }
   .cc-info { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; background: #f3f3f1; border-radius: 8px; padding: 8px 12px; font-size: 13px; margin: 8px 0 12px; }
@@ -31,7 +33,7 @@
 <h1>Content Checker</h1>
 
 <div class="cc-row">
-  <label>Subject <span><span class="cc-hint" title="Type characters (級), a meaning (level), a WaniKani link, or a subject ID.">i</span></span>
+  <label><span>Subject <span class="cc-hint" tabindex="0" role="button" onclick="event.preventDefault(); this.focus();" aria-label="Help" data-tip="Type characters (級), a meaning (level), a WaniKani link, or a subject ID. Then press Enter or Search.">i</span></span>
     <input id="cc-query" placeholder="級" style="width: 260px;" autocomplete="off">
   </label>
   <label>Content type
