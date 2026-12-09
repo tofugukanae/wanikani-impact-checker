@@ -25,6 +25,7 @@ Tickets with several subjects: tables are given to the subject whose
 """
 
 import re
+import time
 
 import notion_plan
 
@@ -55,11 +56,33 @@ def page_id_from(text):
     return match.group(1).replace("-", "")
 
 
+_last_call = [0.0]
+
+
 def _call(method, path, body=None):
-    try:
-        return notion_plan._call(method, path, body)
-    except notion_plan.NotionPlanError as error:
-        raise TicketError(str(error)) from error
+    """One Notion request. Keeps to about 3 requests a second (Notion's limit, and the same key
+    is used by the Content Ticket Helper), and waits as long as Notion asks when it answers 429."""
+    token = notion_plan.getenv("NOTION_TOKEN")
+    if not token:
+        raise TicketError("Notion is not connected (NOTION_TOKEN is not set).")
+    for attempt in range(5):
+        wait = 0.34 - (time.time() - _last_call[0])
+        if wait > 0:
+            time.sleep(wait)
+        _last_call[0] = time.time()
+        response = notion_plan.requests.request(
+            method, f"https://api.notion.com/v1/{path}", json=body, timeout=30,
+            headers={"Authorization": f"Bearer {token}", "Notion-Version": notion_plan.NOTION_VERSION,
+                     "Content-Type": "application/json"})
+        if response.status_code == 429 and attempt < 4:
+            time.sleep(min(float(response.headers.get("Retry-After") or 2), 20))
+            continue
+        if response.status_code != 200:
+            if response.status_code == 429:
+                raise TicketError("Notion is busy right now. Please try again in a minute.")
+            raise TicketError(f"Notion answered {response.status_code}: {response.text[:200]}")
+        return response.json()
+    raise TicketError("Notion is busy right now. Please try again in a minute.")
 
 
 def _children(block_id, counter):
@@ -106,32 +129,51 @@ NOT_A_VERSION = re.compile(
     r"notes?|comments?|memo|jp|eng|en|ja|japanese|english|translation|status|level|source|reason)$", re.I)
 
 
+FIELD_NAME = re.compile(r"^(?:(?:meaning|reading)s?\s*)?(?:mnemonic|hint|explanation)s?\b|^(?:meanings?|messages?|readings?)\b", re.I)
+
+
+def _clean_note(text):
+    note = re.sub(r"(\d{4}-\d{2}-\d{2})T[\d:.+\-]+", r"\1", text or "")   # date mentions: day only
+    note = re.sub(r"[()（）]", " ", note)
+    return " ".join(note.split()).strip(" -–:：·")
+
+
 def version_of(label, any_name=True):
     """The draft version a column or row name stands for, as (name, note); None if it is the current content.
-    "NEW" and "NEW 1" are both "NEW", "#2" and "新 2" are "NEW 2". With any_name, every other name
-    that isn't the current content (e.g. "Draft 2", "Option A", "Adam's edit") is a version too,
-    named as written; the part in brackets becomes the note."""
-    text = " ".join((label or "").split())
+
+    "NEW" / "NEW 1" → "NEW";  "NEW 2", "#2", "新 2", "NEW ２" → "NEW 2";  "NEW B" → "NEW B".
+    Field words after NEW are ignored, so "NEW Mnemonic 2 (Adam) - FINAL" and "NEW Hint 2 - FINAL"
+    are both version "NEW 2". A NEW without a number keeps its description in the name, so
+    "NEW Mnemonic - cactus prototype" and "NEW Mnemonic - cactus V2" stay two versions.
+    With any_name, every other name that isn't the current content ("Draft 2", "Option A") is a
+    version too, named as written; brackets become the note."""
+    text = " ".join((label or "").split()).translate(str.maketrans("０１２３４５６７８９", "0123456789"))
     if not text:
         return None
-    match = re.match(r"^(?:NEW|新)\s*(\d+)?\b(.*)$", text, re.I) or re.match(r"^#\s*(\d+)\b(.*)$", text)
+    match = re.match(r"^(?:NEW|新)(?![a-z])(.*)$", text, re.I) or re.match(r"^#\s*(?=\d)(.*)$", text)
     if match:
-        number = match.group(1)
-        key = "NEW" if not number or number == "1" else f"NEW {number}"
-        rest = re.sub(r"^(meanings?|messages?|readings?)\b", "", match.group(2).strip(), flags=re.I).strip()
-    else:
-        if not any_name:
-            return None
-        head = re.sub(r"[(（].*?[)）]", "", text).strip(" :：-–→")
-        first = re.split(r"[\s:：→]", head)[0] if head else ""
-        if not head or NOT_A_VERSION.match(head) or NOT_A_VERSION.match(first) or first.lower() == "current":
-            return None
-        key = head[:40]
-        rest = " ".join(re.findall(r"[(（](.*?)[)）]", text))
-    note = re.sub(r"[()（）]", " ", rest)
-    note = re.sub(r"(\d{4}-\d{2}-\d{2})T[\d:.+\-]+", r"\1", note)   # date mentions: day only
-    note = " ".join(note.split())
-    return key, note
+        rest = match.group(1).strip()
+        rest = FIELD_NAME.sub("", rest).strip()
+        number = re.match(r"^(\d+|[A-Z])\b(.*)$", rest)
+        if number:
+            n, rest = number.group(1), number.group(2).strip()
+            key = "NEW" if n == "1" else f"NEW {n}"
+        else:
+            key = "NEW"
+        brackets = " ".join(re.findall(r"[(（](.*?)[)）]", rest))
+        outside = re.sub(r"[(（].*?[)）]", " ", rest)
+        outside = " ".join(outside.split()).strip(" -–:：·")
+        if key == "NEW" and outside and not number:
+            key = f"NEW – {outside[:40]}"     # "NEW – cactus prototype"
+            outside = ""
+        return key, _clean_note(f"{brackets} {outside}")
+    if not any_name:
+        return None
+    head = re.sub(r"[(（].*?[)）]", "", text).strip(" :：-–→")
+    first = re.split(r"[\s:：→]", head)[0] if head else ""
+    if not head or NOT_A_VERSION.match(head) or NOT_A_VERSION.match(first) or first.lower() in ("current", "old"):
+        return None
+    return head[:40], _clean_note(" ".join(re.findall(r"[(（](.*?)[)）]", text)))
 
 
 # ---------- parsing ----------
@@ -159,12 +201,25 @@ def _kind(label):
     return word if word in MEANING_KINDS else None
 
 
-def _field_for(text):
-    lower = (text or "").lower()
-    for key, words in FIELD_WORDS:
-        if any(word in lower for word in words):
-            return key
-    return None
+def _field_for(label, context=""):
+    """meaning_mnemonic / meaning_hint / reading_mnemonic / reading_hint from a row name and the
+    text above the table ("Meaning Mnemonic & Hint:" + row "NEW Hint" → meaning_hint)."""
+    label_l, context_l = (label or "").lower(), (context or "").lower()
+    part = next((p for p in ("meaning", "reading") if p in label_l), None) or \
+        next((p for p in ("meaning", "reading") if p in context_l), None)
+    if not part:
+        return None
+    if "hint" in label_l:
+        kind = "hint"
+    elif "mnemonic" in label_l or "explanation" in label_l:
+        kind = "mnemonic"
+    elif "hint" in context_l and not ("mnemonic" in context_l or "explanation" in context_l):
+        kind = "hint"
+    elif "mnemonic" in context_l or "explanation" in context_l:
+        kind = "mnemonic"
+    else:
+        return None
+    return f"{part}_{kind}"
 
 
 class _Subject:
@@ -176,6 +231,8 @@ class _Subject:
         self.sentences = []    # rows {ja, en, label}
         self.sentence_rows = False
         self.collocations = []  # rows {pattern, ja, en}
+        self.final_sentences = None     # from the 📦 Final Draft section (wins over the drafts)
+        self.final_collocations = None
 
     def result(self):
         def ordered(versions):
@@ -185,26 +242,83 @@ class _Subject:
             "meanings": ordered(self.meanings),
             "readings": ordered(self.readings),
             "fields": {key: ordered(versions) for key, versions in self.fields.items()},
-            "sentences": self.sentences if self.sentence_rows else None,
-            "collocations": self.collocations or None,
+            "sentences": self.final_sentences if self.final_sentences is not None else (self.sentences if self.sentence_rows else None),
+            "sentences_from": FINAL if self.final_sentences is not None else "NEW rows",
+            "collocations": self.final_collocations if self.final_collocations is not None else (self.collocations or None),
+            "collocations_from": FINAL if self.final_collocations is not None else "drafts",
         }
 
 
-def _read_table(rows, context, in_snapshot, subject):
+FINAL = "📦 Final Draft"
+
+
+def _read_final_table(cells, header, context, subject):
+    """Tables in the "📦 Final Draft" section (made by Prep Transfer): one final version."""
+    first = header[0].lower()
+    lower = [h.lower() for h in header]
+    if first == "kind":
+        is_reading = "reading" in context.lower() or any("reading" in h for h in lower[1:2])
+        value_col = 1
+        message_col = next((i for i, h in enumerate(lower) if h.startswith("message")), None)
+        type_col = next((i for i, h in enumerate(lower) if h == "type"), None)
+        items = []
+        for row in cells[1:]:
+            kind = _kind(plain(row[0]))
+            if not kind:
+                continue
+            message = plain(row[message_col]).strip() if message_col is not None and message_col < len(row) else ""
+            for item in _split_items(plain(row[value_col]) if value_col < len(row) else ""):
+                item["kind"] = kind
+                if message:
+                    item["message"] = message
+                if type_col is not None and type_col < len(row):
+                    item["type"] = plain(row[type_col]).strip()
+                items.append(item)
+        if items:
+            (subject.readings if is_reading else subject.meanings)[FINAL] = {"note": "", "items": items}
+    elif first == "field":
+        for row in cells[1:]:
+            field = _field_for(plain(row[0]), "")
+            text = markup(row[1]) if len(row) > 1 else ""
+            if field and text:
+                subject.fields.setdefault(field, {})[FINAL] = {"note": "", "text": text}
+    elif first.startswith("pattern"):
+        rows, pattern = [], ""
+        for row in cells[1:]:
+            values = [plain(c).strip() for c in row]
+            pattern = values[0] or pattern
+            if len(values) > 2 and values[1]:
+                rows.append({"pattern": pattern.replace("{{subject}}", "{Subject}"), "ja": values[1], "en": values[2]})
+        subject.final_collocations = rows
+    elif "japanese" in lower and "english" in lower:
+        ja, en = lower.index("japanese"), lower.index("english")
+        subject.final_sentences = [
+            {"ja": plain(row[ja]).strip(), "en": plain(row[en]).strip(), "label": FINAL, "new": True}
+            for row in cells[1:] if len(row) > max(ja, en) and plain(row[ja]).strip()]
+
+
+def _read_table(rows, context, in_snapshot, subject, old_drafts=False, in_final=False):
     cells = [[cell for cell in row["table_row"]["cells"]] for row in rows]
     if not cells:
         return
     header = [plain(c).strip() for c in cells[0]]
+    if in_final:
+        return _read_final_table(cells, header, context, subject)
     labels = [plain(r[0]).strip() if r else "" for r in cells]
     lower_header = " ".join(header).lower()
     kinds = [_kind(label) for label in labels]
     context_lower = context.lower()
+    # Names other than NEW / #2 only count as versions in tables that also have the current
+    # content ("CURRENT" column or row, or the snapshot's "Meanings" column).
+    any_name = not in_snapshot and any(re.match(r"^\s*current", x, re.I) for x in header + labels)
+    any_name_cols = any_name or (not in_snapshot and any(h.lower() == "meanings" for h in header))
 
     # Meanings / readings: rows by kind, a column per version.
     if sum(1 for k in kinds if k) >= 2:
         is_reading = ("reading" in context_lower and "meaning" not in lower_header) or "reading" in lower_header.replace("readings", "reading") and "meaning" not in lower_header
         target = subject.readings if is_reading else subject.meanings
         last_key = None
+        filled = {}             # this table's versions (a later table replaces an earlier one)
         for col, title in enumerate(header):
             if col == 0:
                 continue
@@ -213,14 +327,16 @@ def _read_table(rows, context, in_snapshot, subject):
                 key = last_key          # "NEW Messages" / "Messages" belong to the column on their left
                 if not key:
                     continue
-                entry = target[key]
+                entry = filled[key]
             else:
-                found = version_of(title)
+                found = version_of(title, any_name=any_name_cols)
                 last_key = found[0] if found else None
                 if not found:
                     continue
                 key, note = found
-                entry = target.setdefault(key, {"note": note, "items": []})
+                if old_drafts:
+                    note = (note + " · old draft").strip(" ·")
+                entry = filled[key] = {"note": note, "items": []}
             for row, kind in zip(cells[1:], kinds[1:]):
                 if not kind or col >= len(row):
                     continue
@@ -238,9 +354,14 @@ def _read_table(rows, context, in_snapshot, subject):
                             item["type"] = match.group(1)
                             item["text"] = re.sub(r"[(（].*?[)）]", "", item["text"]).strip()
                     entry["items"].append(item)
+        for key, entry in filled.items():
+            if entry["items"]:
+                target[key] = entry
         return
 
     # Collocations: "Patterns of Use | Common Word Combinations | Translation".
+    if old_drafts and ("pattern" in lower_header or "jp" in lower_header.split() or "japanese" in lower_header):
+        return   # old drafts of sentences / collocations: the newer table has them
     if not in_snapshot and "pattern" in lower_header and ("combination" in lower_header or "collocation" in lower_header):
         pattern = ""
         for row in cells[1:]:
@@ -263,7 +384,7 @@ def _read_table(rows, context, in_snapshot, subject):
             en = plain(row[en_col]).strip() if en_col < len(row) else ""
             if not ja:
                 continue
-            is_new = version_of(label, any_name=not in_snapshot) is not None
+            is_new = version_of(label, any_name=any_name) is not None
             if in_snapshot and not is_new:
                 continue          # the snapshot's own rows are the current sentences
             if "remove" in label.lower() or "delete" in label.lower():
@@ -275,30 +396,38 @@ def _read_table(rows, context, in_snapshot, subject):
 
     # Mnemonics / explanations / hints: a row per version.
     for row, label in zip(cells, labels):
-        found = version_of(label, any_name=not in_snapshot)
+        found = version_of(label, any_name=any_name)
         if not found or len(row) < 2:
             continue
         key, note = found
-        if not re.match(r"^(NEW|新|#)", label.strip(), re.I) and _field_for(label):
+        if not re.match(r"^(NEW|新|#)", label.strip(), re.I) and FIELD_NAME.match(label.strip()):
             continue   # a row named only "Meaning mnemonic" etc. is the current text
-        field = _field_for(label) or _field_for(context)
+        field = _field_for(label, context)
         if not field:
             continue
-        # "NEW Meaning mnemonic" (snapshot) → the note is the field name, not useful.
-        if _field_for(note):
-            note = ""
+        if old_drafts:
+            note = (note + " · old draft").strip(" ·")
         text = markup(row[1])
-        if text:
+        if text and not re.fullmatch(r"(<\w+>)?\s*no change[^<]*(</\w+>)?", text, re.I):
             subject.fields.setdefault(field, {})[key] = {"note": note, "text": text}
 
 
+SKIP_TOGGLE = re.compile(r"^(🤖|mac\b|kanjipedia|jisho|weblio|goo\b|eijiro|英辞郎|twc|tsukuba|level check|google|ngram|dictionar)", re.I)
+
+
+def _subject_in(text, subjects):
+    """The subject whose characters are in the text (longest match wins)."""
+    found = [s for s in subjects if s.summary.get("characters") and s.summary["characters"] in text]
+    return max(found, key=lambda s: len(s.summary["characters"])) if found else None
+
+
 def _subject_for(text, subjects):
-    """The subject a heading-like text is about ("Subject: 冷える (32)", "Vocabulary 冷える as of …")."""
-    for s in subjects:
-        chars = s.summary.get("characters")
-        if chars and chars in text and (text.lower().startswith("subject") or " as of" in text or "transferred" in text.lower() or "📦" in text):
-            return s
-    return None
+    """The subject a heading-like text is about ("Subject: Kanji 画 (7) - Admin",
+    "Vocabulary 冷える as of …"). The longest match wins, so "煮物" isn't taken for "煮"."""
+    lower = text.lower().strip()
+    if not (lower.startswith("subject") or " as of" in text or "transferred" in lower or "📦" in text):
+        return None
+    return _subject_in(text, subjects)
 
 
 def read_ticket(link, store, summary_of):
@@ -318,8 +447,9 @@ def read_ticket(link, store, summary_of):
         raise TicketError("This ticket has no subjects in its \"Subjects\" links yet.")
 
     counter = [0]
+    final_section = [False]
 
-    def walk(block_id, context, subject, in_snapshot, root=False):
+    def walk(block_id, context, subject, in_snapshot, root=False, old_drafts=False, in_final=False):
         try:
             blocks = _children(block_id, counter)
         except TicketError:
@@ -334,17 +464,31 @@ def read_ticket(link, store, summary_of):
                 rows = _children(block["id"], counter)
                 target = subject or (subjects[0] if len(subjects) == 1 else None)
                 if target:
-                    _read_table(rows, last_text, in_snapshot, target)
+                    _read_table(rows, last_text, in_snapshot, target, old_drafts, in_final)
                 continue
             text = plain(body.get("rich_text", []))
+            if kind.startswith("heading") or kind == "divider" or "ticket prep" in text.lower():
+                # The "📦 Final Draft" section (Prep Transfer) runs until the next heading or divider.
+                final_section[0] = "final draft" in text.lower() or "transfer (final)" in text.lower()
+            if kind == "toggle" and SKIP_TOGGLE.match(text.strip()):
+                continue        # dictionary look-ups, 🤖 notes, related tickets: no drafts in there
             if text.strip():
                 last_text = text
+            if final_section[0] and kind == "callout":
+                # Only the tables inside a Final Draft subject box are the final version.
+                callout_subject = _subject_in(text, subjects)
+                if callout_subject:
+                    walk(block["id"], "", callout_subject, False, in_final=True)
+                    continue
             child_subject = _subject_for(text, subjects) or subject
             snapshot = in_snapshot or (kind == "toggle" and " as of" in text)
-            if child_subject is not subject and kind in ("paragraph", "heading_1", "heading_2", "heading_3"):
+            if child_subject is not subject and (kind == "paragraph" or kind.startswith("heading")):
                 subject = child_subject   # "Subject: X" line: the following blocks are about X
             if block.get("has_children") and kind not in ("child_page", "child_database", "link_to_page"):
-                walk(block["id"], text if text.strip() else last_text, child_subject, snapshot)
+                is_old = kind == "toggle" and text.strip().lower().startswith("old")
+                # An "Old drafts" toggle keeps the text above it ("Meaning Mnemonic & Hint:") as context.
+                child_context = context if is_old else (text if text.strip() else last_text)
+                walk(block["id"], child_context, child_subject, snapshot, old_drafts=old_drafts or is_old, in_final=in_final)
 
     walk(page_id, "", None, False, root=True)
     return {

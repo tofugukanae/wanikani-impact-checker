@@ -172,7 +172,7 @@
       filledFrom = {};
       Object.values(subject.fields).flat().forEach((f) => texts[f.key] = f.text);
       ticketPart = ticket ? ticket.subjects.find((t) => t.id === subject.id) || null : null;
-      meaningVersion = ticketPart && ticketPart.meanings.length ? ticketPart.meanings[ticketPart.meanings.length - 1].version : "";
+      meaningVersion = ticketPart && ticketPart.meanings.length ? ticketPart.meanings[preferred(ticketPart.meanings)].version : "";
       renderTicket();
       const type = el("cc-type");
       if (type.value === "free" || !available(type.value)) type.value = TYPE_ORDER.find(available) || "free";
@@ -208,7 +208,7 @@
   async function loadTicket() {
     const link = el("cc-ticket").value.trim();
     if (!link) return;
-    el("cc-ticket-info").innerHTML = `<p class="cc-sub">Reading the ticket from Notion…</p>`;
+    el("cc-ticket-info").innerHTML = `<p class="cc-sub">Reading the ticket from Notion… Big tickets with many subjects can take up to a minute.</p>`;
     try {
       ticket = await api(`/api/ticket?url=${encodeURIComponent(link)}`);
       renderTicket();
@@ -224,6 +224,14 @@
       ` <button type="button" id="cc-ticket-close" title="Stop using this ticket">✕</button></div>`;
     el("cc-ticket-info").querySelectorAll("[data-tid]").forEach((b) => b.onclick = () => loadSubject(Number(b.dataset.tid)));
     el("cc-ticket-close").onclick = () => { ticket = null; ticketPart = null; meaningVersion = ""; renderTicket(); if (subject) { renderInfo(); render(); } };
+  }
+
+  // The version to select first: the 📦 Final Draft, else the last one marked FINAL, else the last one.
+  function preferred(versions) {
+    const final = versions.findIndex((v) => v.version === "📦 Final Draft");
+    if (final >= 0) return final;
+    for (let i = versions.length - 1; i >= 0; i--) if (/final/i.test(versions[i].version + " " + versions[i].note) && !/old draft/.test(versions[i].note)) return i;
+    return versions.length - 1;
   }
 
   function versionLabel(v) { return v.version + (v.note ? ` · ${v.note}` : ""); }
@@ -295,7 +303,7 @@
   function fillRow(key) {
     const versions = ticketPart && ticketPart.fields[key];
     if (!versions || !versions.length) return "";
-    const last = versions.length - 1;
+    const last = preferred(versions);
     return `<div class="cc-fill"><span class="cc-sub">Ticket draft:</span> <select id="cc-fv-${key}">` +
       versions.map((v, i) => `<option value="${i}" ${(filledFrom[key] ? v.version === filledFrom[key] : i === last) ? "selected" : ""}>${esc(versionLabel(v))}</option>`).join("") +
       `</select> <button type="button" data-fill="${key}">Fill from ticket</button></div>`;
@@ -417,7 +425,7 @@
           ${edited ? `<div class="cc-sub" style="margin-top: 4px;">Current: ${isColl ? esc(before.pattern) + " · " : ""}${esc(before.ja)} / ${esc(before.en)}</div>` : ""}
           <div id="cc-s${i}" class="cc-sub" style="margin-top: 4px;"></div></div>`;
       }).join("") +
-      `<div class="cc-actions">${ticketRows(kind) ? `<button type="button" id="cc-fill">Fill from ticket (${ticketRows(kind).length})</button>` : ""}<button type="button" id="cc-add">+ Add ${isColl ? "collocation" : "sentence"}</button><button type="button" id="cc-reset">Reset to current</button><button type="button" id="cc-copy">Copy for Notion</button><button type="button" id="cc-check">Check</button></div>
+      `<div class="cc-actions">${ticketRows(kind) ? `<button type="button" id="cc-fill">Fill from ticket: ${esc(ticketPart[kind + "_from"] || "")} (${ticketRows(kind).length})</button>` : ""}<button type="button" id="cc-add">+ Add ${isColl ? "collocation" : "sentence"}</button><button type="button" id="cc-reset">Reset to current</button><button type="button" id="cc-copy">Copy for Notion</button><button type="button" id="cc-check">Check</button></div>
        <div id="cc-msg" class="cc-sub" style="text-align: right; min-height: 18px;"></div>`;
     body.querySelectorAll(".cc-in").forEach((input) => input.oninput = () => {
       rows[Number(input.closest("[data-i]").dataset.i)][input.dataset.f] = input.value;
