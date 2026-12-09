@@ -8,3 +8,4 @@
 !templates/
 !content_checker.py
 !notion_plan.py
+!notion_ticket.py

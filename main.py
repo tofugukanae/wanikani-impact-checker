@@ -16,6 +16,8 @@ from sudachipy import dictionary, tokenizer as sudachi_tokenizer
 
 import content_checker as content_tab
 import notion_plan
+import notion_ticket
+from starlette.concurrency import run_in_threadpool
 import sentence_check
 import wk_data
 import word_log
@@ -2248,6 +2250,19 @@ async def api_subject(request: Request, subject_id: int):
     if not view:
         return JSONResponse({"error": "Subject not found."}, status_code=404)
     return view
+
+
+@app.get("/api/ticket")
+async def api_ticket(request: Request, url: str = ""):
+    """A Content Hub ticket's subjects and draft versions (read only)."""
+    if not is_logged_in(request):
+        return JSONResponse({"error": "Please log in again."}, status_code=401)
+    if not notion_plan.is_configured():
+        return JSONResponse({"error": "Notion isn't connected here (NOTION_TOKEN is not set)."}, status_code=503)
+    try:
+        return await run_in_threadpool(notion_ticket.read_ticket, url, wk_data.store(), content_tab._summary)
+    except notion_ticket.TicketError as error:
+        return JSONResponse({"error": str(error)}, status_code=400)
 
 
 @app.post("/api/check-text")

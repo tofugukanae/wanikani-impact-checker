@@ -34,9 +34,25 @@
   .cc-picker button { min-width: 0; padding: 3px 8px; border: 1px solid transparent; font-weight: 400; cursor: pointer; }
   .cc-picker button:hover { border-color: #999; }
   .cc-editor .chip { cursor: pointer; }
+  .cc-ticket { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; background: #fdf6e3; border: 1px solid #e0c46c; border-radius: 8px; padding: 6px 12px; margin: -2px 0 12px; font-size: 14px; }
+  .cc-ticket button { min-width: 0; }
+  .cc-ticket button.on { background: #e8e8e8; }
+  .cc-mline { flex-basis: 100%; display: flex; gap: 12px; flex-wrap: wrap; align-items: center; border-top: 1px solid #e2e2dc; padding-top: 6px; }
+  .cc-mline select { font-size: 13px; padding: 3px; border: 1px solid #bbb; border-radius: 6px; margin-left: 4px; }
+  .cc-fill { display: flex; gap: 6px; align-items: center; margin: 0 0 6px; }
+  .cc-fill select { font-size: 13px; padding: 3px; border: 1px solid #bbb; border-radius: 6px; max-width: 420px; }
+  .cc-fill button { min-width: 0; }
 </style>
 
 <h1>Content Checker</h1>
+
+<div class="cc-row">
+  <label><span>Ticket <span class="cc-hint" tabindex="0" role="button" onclick="event.preventDefault(); this.focus();" aria-label="Help" data-tip="Optional. Paste a Content Hub ticket link, then choose one of its subjects. You can fill the drafts with a version from the ticket (NEW, NEW 2…) and check them against the ticket's new meanings. Read only: nothing is changed in Notion.">i</span></span>
+    <input id="cc-ticket" style="width: 420px;" autocomplete="off" placeholder="Content Hub ticket link">
+  </label>
+  <button id="cc-ticket-load" type="button">Load ticket</button>
+</div>
+<div id="cc-ticket-info"></div>
 
 <div class="cc-row">
   <label><span>Subject <span class="cc-hint" tabindex="0" role="button" onclick="event.preventDefault(); this.focus();" aria-label="Help" data-tip="Type characters, a meaning, a WaniKani link, or a subject ID. Then press Enter or Search.">i</span></span>
@@ -69,6 +85,10 @@
   let texts = {};               // field key → current markup (edited)
   let freeText = "";
   let drafts = {};              // "sentences" / "collocations" → edited rows
+  let ticket = null;            // the loaded Content Hub ticket (from /api/ticket)
+  let ticketPart = null;        // the ticket's data for the loaded subject
+  let meaningVersion = "";      // "" = current WaniKani meanings, or "NEW", "NEW 2"…
+  let filledFrom = {};          // field key / "sentences" / "collocations" → ticket version used
 
   async function api(url, options) {
     const response = await fetch(url, options);
@@ -149,7 +169,11 @@
       subject = await api(`/api/subjects/${id}`);
       texts = {};
       drafts = {};
+      filledFrom = {};
       Object.values(subject.fields).flat().forEach((f) => texts[f.key] = f.text);
+      ticketPart = ticket ? ticket.subjects.find((t) => t.id === subject.id) || null : null;
+      meaningVersion = ticketPart && ticketPart.meanings.length ? ticketPart.meanings[ticketPart.meanings.length - 1].version : "";
+      renderTicket();
       const type = el("cc-type");
       if (type.value === "free" || !available(type.value)) type.value = TYPE_ORDER.find(available) || "free";
       renderInfo(); render();
@@ -174,7 +198,55 @@
       <span>${esc(s.type_label)} · Level ${s.level}</span>${comps}
       <span class="cc-sub">Meanings: ${s.meanings.map((m) => esc(m.text)).join(", ")}</span>
       ${readings.length ? `<span class="cc-sub">Readings: ${readings.map((r) => esc(r.text) + (r.type ? ` (${esc(r.type)})` : "")).join(", ")}</span>` : ""}
-      <a href="${esc(s.admin_url)}" target="_blank" class="cc-sub">WK Admin ↗</a></div>`;
+      <a href="${esc(s.admin_url)}" target="_blank" class="cc-sub">WK Admin ↗</a>${ticketMeaningsHtml()}</div>`;
+    const select = el("cc-mver");
+    if (select) select.onchange = () => { meaningVersion = select.value; renderInfo(); if (el("cc-results")) el("cc-results").innerHTML = ""; };
+  }
+
+  // --- Content Hub ticket ---------------------------------------------------
+
+  async function loadTicket() {
+    const link = el("cc-ticket").value.trim();
+    if (!link) return;
+    el("cc-ticket-info").innerHTML = `<p class="cc-sub">Reading the ticket from Notion…</p>`;
+    try {
+      ticket = await api(`/api/ticket?url=${encodeURIComponent(link)}`);
+      renderTicket();
+      if (ticket.subjects.length === 1) loadSubject(ticket.subjects[0].id);
+    } catch (error) { ticket = null; el("cc-ticket-info").innerHTML = `<p class="cc-warn">${esc(error.message)}</p>`; }
+  }
+
+  function renderTicket() {
+    if (!ticket) { el("cc-ticket-info").innerHTML = ""; return; }
+    el("cc-ticket-info").innerHTML = `<div class="cc-ticket">📝 <a href="${esc(ticket.url)}" target="_blank" rel="noopener">${esc(ticket.title || "Ticket")}</a>
+      <span class="cc-sub">Subjects:</span> ` + ticket.subjects.map((t) =>
+        `<button type="button" data-tid="${t.id}" class="${subject && subject.id === t.id ? "on" : ""}">${esc(t.type_label)} ${esc(t.characters || t.meaning)} (L${t.level})</button>`).join(" ") +
+      ` <button type="button" id="cc-ticket-close" title="Stop using this ticket">✕</button></div>`;
+    el("cc-ticket-info").querySelectorAll("[data-tid]").forEach((b) => b.onclick = () => loadSubject(Number(b.dataset.tid)));
+    el("cc-ticket-close").onclick = () => { ticket = null; ticketPart = null; meaningVersion = ""; renderTicket(); if (subject) { renderInfo(); render(); } };
+  }
+
+  function versionLabel(v) { return v.version + (v.note ? ` · ${v.note}` : ""); }
+
+  function ticketMeaningsHtml() {
+    if (!ticketPart || !ticketPart.meanings.length) return "";
+    const options = [`<option value="">Current (WaniKani)</option>`].concat(ticketPart.meanings.map((v) =>
+      `<option value="${esc(v.version)}" ${v.version === meaningVersion ? "selected" : ""}>Ticket ${esc(versionLabel(v))}</option>`)).join("");
+    const items = chosenMeanings();
+    const byKind = (kind) => items.filter((m) => m.kind === kind).map((m) => esc(m.text)).join(", ");
+    const parts = ["primary", "alternative", "allowed", "warned", "blocked"].filter((k) => byKind(k)).map((k) =>
+      `${k[0].toUpperCase() + k.slice(1)}: ${byKind(k)}`);
+    const readings = ticketPart.readings.length ? ticketPart.readings[ticketPart.readings.length - 1] : null;
+    return `<div class="cc-mline"><span>Check against meanings
+        <span class="cc-hint" tabindex="0" role="button" onclick="event.preventDefault(); this.focus();" aria-label="Help" data-tip="The Check button compares the highlighted meanings in the mnemonics and hints with this meaning list.">i</span>
+        <select id="cc-mver">${options}</select></span>
+      <span class="cc-sub">${parts.join(" · ")}</span>
+      ${readings ? `<span class="cc-sub">Ticket readings (${esc(readings.version)}): ${readings.items.map((r) => esc(r.text) + (r.type ? ` (${esc(r.type)})` : "")).join(", ")}</span>` : ""}</div>`;
+  }
+
+  function chosenMeanings() {
+    const version = ticketPart && meaningVersion ? ticketPart.meanings.find((v) => v.version === meaningVersion) : null;
+    return version ? version.items : (subject.all_meanings || subject.meanings);
   }
 
   // --- Content types ------------------------------------------------------
@@ -194,7 +266,7 @@
     body.innerHTML = `<div style="display: flex; justify-content: space-between; align-items: center;">
         <span class="cc-sub">Current WaniKani text. Edit it, or paste from Notion (colors are kept). Select text and press ⌘E to make code; click code to change its color.</span>
         <span class="cc-view"><button type="button" data-view="colors">Colors</button><button type="button" data-view="tags">Tags</button></span></div>` +
-      fields.map((f) => `<div class="cc-label">${esc(f.label)}</div>` + (view === "tags"
+      fields.map((f) => `<div class="cc-label">${esc(f.label)}${filledFrom[f.key] ? ` <span class="cc-later" style="font-weight: normal;">from ticket ${esc(filledFrom[f.key])}</span>` : ""}</div>` + fillRow(f.key) + (view === "tags"
         ? `<textarea class="cc-editor" data-key="${f.key}" rows="5">${esc(texts[f.key])}</textarea>`
         : `<div class="cc-editor" contenteditable="true" data-key="${f.key}">${markupToHtml(texts[f.key])}</div>`)).join("") +
       `<div class="cc-actions"><button type="button" id="cc-reset">Reset to current</button><button type="button" id="cc-copy">Copy for Notion</button><button type="button" id="cc-check">Check</button></div>
@@ -204,9 +276,27 @@
       b.onclick = () => { saveEditors(); view = b.dataset.view; render(); };
     });
     body.querySelectorAll("[contenteditable]").forEach((editor) => editor.addEventListener("paste", onPaste));
-    el("cc-reset").onclick = () => { fields.forEach((f) => texts[f.key] = f.text); render(); el("cc-msg").textContent = "Back to the current WaniKani text."; };
+    el("cc-reset").onclick = () => { fields.forEach((f) => { texts[f.key] = f.text; delete filledFrom[f.key]; }); render(); el("cc-msg").textContent = "Back to the current WaniKani text."; };
+    body.querySelectorAll("[data-fill]").forEach((b) => b.onclick = () => {
+      saveEditors();
+      const key = b.dataset.fill;
+      const version = ticketPart.fields[key][Number(el(`cc-fv-${key}`).value)];
+      texts[key] = version.text;
+      filledFrom[key] = version.version;
+      render();
+      el("cc-msg").textContent = `Filled with the ticket's ${version.version}. Reset goes back to the current WaniKani text.`;
+    });
     el("cc-copy").onclick = () => copyFields(fields);
     el("cc-check").onclick = () => checkFields(fields);
+  }
+
+  function fillRow(key) {
+    const versions = ticketPart && ticketPart.fields[key];
+    if (!versions || !versions.length) return "";
+    const last = versions.length - 1;
+    return `<div class="cc-fill"><span class="cc-sub">Ticket draft:</span> <select id="cc-fv-${key}">` +
+      versions.map((v, i) => `<option value="${i}" ${(filledFrom[key] ? v.version === filledFrom[key] : i === last) ? "selected" : ""}>${esc(versionLabel(v))}</option>`).join("") +
+      `</select> <button type="button" data-fill="${key}">Fill from ticket</button></div>`;
   }
 
   function saveEditors() {
@@ -246,7 +336,7 @@
     const groups = [];
     for (const f of fields) {
       const japanese = [...(texts[f.key] || "").matchAll(/<ja>([\s\S]*?)<\/ja>/g)].map((m) => m[1]).join("\n");
-      const rows = [];
+      const rows = f.key.startsWith("meaning") ? meaningRows(texts[f.key] || "") : [];
       if (japanese) {
         const result = await api("/api/check-text", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: japanese }) });
         rows.push(...laterRows(result));
@@ -254,8 +344,32 @@
       groups.push([f.label, rows]);
     }
     el("cc-results").innerHTML = groups.map(([label, rows]) => `<div class="cc-label">${esc(label)}</div>` + resultsBox(rows)).join("") +
-      `<p class="cc-sub">More checks (radical order, meanings, quotes, reading keyword…) are coming next.</p>`;
+      `<p class="cc-sub">More checks (radical order, quotes, reading keyword…) are coming next.</p>`;
     el("cc-msg").textContent = "Checked.";
+  }
+
+  // Highlighted meanings in a mnemonic/hint vs the chosen meaning list.
+  function meaningRows(markup) {
+    const tag = subject.type === "kanji" ? "kanji" : subject.type === "radical" ? "radical" : "vocabulary";
+    const norm = (x) => x.toLowerCase().replace(/[‘’“”"'.,!?;:()]/g, "").replace(/^(to|the|a|an) /, "").replace(/\s+/g, " ").trim();
+    const list = chosenMeanings();
+    const source = meaningVersion ? `the ticket's ${meaningVersion} meanings` : "the current WaniKani meanings";
+    const ok = new Map(list.filter((m) => ["primary", "alternative", "allowed"].includes(m.kind)).map((m) => [norm(m.text), m]));
+    const bad = new Map(list.filter((m) => ["warned", "blocked"].includes(m.kind)).map((m) => [norm(m.text), m]));
+    const marked = [...markup.matchAll(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, "g"))].map((m) => m[1]);
+    const rows = [];
+    if (!marked.length) return [["note", `No ${tag} highlight in this text`, ""]];
+    const unknown = marked.filter((x) => !ok.has(norm(x)));
+    for (const x of new Set(unknown)) {
+      const b = bad.get(norm(x));
+      rows.push(["warn", `“${esc(x)}” is highlighted, but it is ${b ? `<b>${esc(b.kind)}</b> in` : "not in"} ${source}`, ""]);
+    }
+    const primary = list.find((m) => m.kind === "primary");
+    if (primary && !marked.some((x) => norm(x) === norm(primary.text))) {
+      rows.push(["warn", `The primary meaning “${esc(primary.text)}” is not highlighted`, `Checked against ${source}.`]);
+    }
+    if (!rows.length) rows.push(["ok", `Highlighted meanings match ${source}`, marked.map(esc).join(", ")]);
+    return rows;
   }
 
   function laterRows(result) {
@@ -286,7 +400,7 @@
     if (!drafts[kind]) drafts[kind] = currentRows(kind).map((r, i) => ({ ...r, orig: i }));
     const rows = drafts[kind];
     const current = currentRows(kind);
-    body.innerHTML = `<p class="cc-sub">Draft ${title.toLowerCase()} for ${esc(subject.characters)}, filled with the current WaniKani text. Edit, add or remove rows, then Check (words taught after level ${subject.level} are marked).</p>` +
+    body.innerHTML = `<p class="cc-sub">Draft ${title.toLowerCase()} for ${esc(subject.characters)}, filled with ${filledFrom[kind] ? "the ticket's rows" : "the current WaniKani text"}. Edit, add or remove rows, then Check (words taught after level ${subject.level} are marked).</p>` +
       rows.map((r, i) => {
         const before = r.orig != null ? current[r.orig] : null;
         const edited = before && (before.ja !== r.ja || before.en !== r.en || (isColl && before.pattern !== r.pattern));
@@ -301,7 +415,7 @@
           ${edited ? `<div class="cc-sub" style="margin-top: 4px;">Current: ${isColl ? esc(before.pattern) + " · " : ""}${esc(before.ja)} / ${esc(before.en)}</div>` : ""}
           <div id="cc-s${i}" class="cc-sub" style="margin-top: 4px;"></div></div>`;
       }).join("") +
-      `<div class="cc-actions"><button type="button" id="cc-add">+ Add ${isColl ? "collocation" : "sentence"}</button><button type="button" id="cc-reset">Reset to current</button><button type="button" id="cc-copy">Copy for Notion</button><button type="button" id="cc-check">Check</button></div>
+      `<div class="cc-actions">${ticketRows(kind) ? `<button type="button" id="cc-fill">Fill from ticket (${ticketRows(kind).length})</button>` : ""}<button type="button" id="cc-add">+ Add ${isColl ? "collocation" : "sentence"}</button><button type="button" id="cc-reset">Reset to current</button><button type="button" id="cc-copy">Copy for Notion</button><button type="button" id="cc-check">Check</button></div>
        <div id="cc-msg" class="cc-sub" style="text-align: right; min-height: 18px;"></div>`;
     body.querySelectorAll(".cc-in").forEach((input) => input.oninput = () => {
       rows[Number(input.closest("[data-i]").dataset.i)][input.dataset.f] = input.value;
@@ -313,10 +427,24 @@
     });
     body.querySelectorAll("[data-remove]").forEach((b) => b.onclick = () => { rows.splice(Number(b.dataset.remove), 1); render(); });
     el("cc-add").onclick = () => { rows.push(isColl ? { pattern: rows.length ? rows[rows.length - 1].pattern : "", ja: "", en: "", orig: null } : { ja: "", en: "", orig: null }); render(); };
-    el("cc-reset").onclick = () => { drafts[kind] = null; render(); el("cc-msg").textContent = "Back to the current WaniKani text."; };
+    el("cc-reset").onclick = () => { drafts[kind] = null; delete filledFrom[kind]; render(); el("cc-msg").textContent = "Back to the current WaniKani text."; };
+    if (el("cc-fill")) el("cc-fill").onclick = () => {
+      drafts[kind] = ticketRows(kind).map((r) => {
+        const orig = current.findIndex((c) => c.ja === r.ja);
+        return isColl ? { pattern: r.pattern, ja: r.ja, en: r.en, orig: orig >= 0 ? orig : null } : { ja: r.ja, en: r.en, orig: orig >= 0 ? orig : null };
+      });
+      filledFrom[kind] = "ticket";
+      render();
+      el("cc-msg").textContent = "Filled with the ticket's rows. Reset goes back to the current WaniKani text.";
+    };
     el("cc-copy").onclick = () => copyRows(rows, isColl);
     el("cc-check").onclick = () => checkRows(rows, isColl);
     checkRows(rows, isColl);
+  }
+
+  function ticketRows(kind) {
+    const rows = ticketPart && ticketPart[kind];
+    return rows && rows.length ? rows : null;
   }
 
   async function checkRows(rows, isColl) {
@@ -564,6 +692,8 @@
     placeCaret(editor, caret);
   }, true);
 
+  el("cc-ticket-load").onclick = loadTicket;
+  el("cc-ticket").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); loadTicket(); } });
   el("cc-search").onclick = runSearch;
   el("cc-query").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); runSearch(); } });
   el("cc-type").onchange = () => { saveEditors(); render(); };

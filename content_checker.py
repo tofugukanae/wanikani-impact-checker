@@ -164,6 +164,7 @@ def subject_view(store, subject_id):
     view = _summary(record)
     view.update(
         meanings=_meanings(record),
+        all_meanings=_meanings(record, ("primary", "alternative", "allowed", "warned", "blocked")),
         readings=_readings(record),
         components=_components(store, record),
         parts_of_speech=data.get("parts_of_speech") or [],

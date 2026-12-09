@@ -20,6 +20,13 @@ Two tools for WaniKani editors:
   - Free text: the old Sentence checker. Paste Japanese text and see which
     WaniKani items it uses, and which words are not on WaniKani. It uses
     Sudachi to split words.
+  - Ticket (optional, needs `NOTION_TOKEN`): paste a Content Hub ticket link
+    and choose one of its subjects. "Fill from ticket" loads a draft version
+    (NEW, NEW 2…, or "#2") into the fields, or the ticket's NEW sentences and
+    collocations into the draft rows. "Check against meanings" picks which
+    meaning list (current WaniKani, or a ticket version) the Check uses: the
+    highlighted meanings in mnemonics and hints must be in that list, and the
+    primary meaning must be highlighted. Read only (notion_ticket.py).
 
 ## WaniKani data
 
