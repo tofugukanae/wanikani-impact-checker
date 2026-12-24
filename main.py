@@ -15,10 +15,12 @@ from starlette.middleware.sessions import SessionMiddleware
 from sudachipy import dictionary, tokenizer as sudachi_tokenizer
 
 import content_checker as content_tab
+import mnemonic_rules
 import notion_plan
 import notion_ticket
 from starlette.concurrency import run_in_threadpool
 import sentence_check
+import style_rules
 import wk_data
 import word_log
 
@@ -677,7 +679,7 @@ def analyze_new_content_text(text, log_words=False):
 
     data = wk_data.store()
     index = get_sentence_index(data)
-    detected_vocabulary, detected_kanji, not_on_wk_vocabulary, not_on_wk_kanji, parts, hidden = sentence_check.check_text(
+    detected_vocabulary, detected_kanji, not_on_wk_vocabulary, not_on_wk_kanji, parts, hidden, positions = sentence_check.check_text(
         stripped_text,
         tokenizer_obj,
         index["vocabulary"],
@@ -696,6 +698,7 @@ def analyze_new_content_text(text, log_words=False):
         parts,
     )
     result["hidden_not_on_wk"] = hidden
+    result["positions"] = positions
     return result
 
 
@@ -2267,24 +2270,78 @@ async def api_ticket(request: Request, url: str = ""):
 
 @app.post("/api/check-text")
 async def api_check_text(request: Request):
-    """Japanese words in a text (the Sentence checker). Body: {"text", "log"}."""
+    """Japanese words in a text (the Sentence checker). Body: {"text", "log", "id"}.
+    With a subject "id", "untaught" lists what isn't taught before that subject.
+    With an English translation "en", "style" has the style checks for both."""
     if not is_logged_in(request):
         return JSONResponse({"error": "Please log in again."}, status_code=401)
     body = await request.json()
     text = str(body.get("text") or "")[:20000]
     result = analyze_new_content_text(text, log_words=bool(body.get("log")))
+    style = []
+    if body.get("en") is not None:
+        style = [dict(r, field="ja") for r in style_rules.japanese(text)]
+        style += [dict(r, field="en") for r in style_rules.english(str(body["en"])[:20000])]
     if not result:
-        return {"detected_items": "", "not_on_wk": "", "items": []}
+        return {"style": style, "detected_items": "", "not_on_wk": "", "items": [], "untaught": []}
+
+    # Positions in the text as it was sent (the checker removes spaces at the start).
+    lead = len(text) - len(text.lstrip())
+
+    def moved(spans):
+        return [[a + lead, b + lead] for a, b in spans]
 
     def item(subject, kind):
-        return {"characters": subject.characters, "level": subject.level, "type": kind, "id": subject.subject_id}
+        return {"spans": moved(result["positions"].get(subject.subject_id, [])), "characters": subject.characters, "level": subject.level, "type": kind, "id": subject.subject_id}
+
+    untaught = []
+    if body.get("id") is not None:
+        store = wk_data.store()
+        record = store.get(body["id"]) if isinstance(body["id"], int) else None
+        if record:
+            missing = {w["characters"]: w["spans"] for w in result["not_on_wk_vocabulary"] + result["not_on_wk_kanji"]}
+            untaught = mnemonic_rules.untaught(store, record, result["vocabulary_items"] + result["kanji_items"], list(missing))
+            for word in untaught:
+                word["spans"] = moved(result["positions"].get(word["id"], []) if word["id"] else missing[word["characters"]])
 
     return {
+        "untaught": untaught,
+        "style": style,
         "detected_items": result["detected_items"],
         "not_on_wk": result["not_on_wk_display"],
         "items": [item(s, "vocabulary") for s in result["vocabulary_items"]]
         + [item(s, "kanji") for s in result["kanji_items"]],
     }
+
+
+@app.post("/api/check-field")
+async def api_check_field(request: Request):
+    """Rule checks for one mnemonic, hint or explanation (mnemonic_rules.py).
+
+    Body: {"id", "key", "text", "meanings", "readings"}. "meanings" and
+    "readings" are a ticket's version; without them the current ones are used.
+    """
+    if not is_logged_in(request):
+        return JSONResponse({"error": "Please log in again."}, status_code=401)
+    body = await request.json()
+    store = wk_data.store()
+    try:
+        record = store.get(int(body.get("id")))
+    except (TypeError, ValueError):
+        record = None
+    if not record:
+        return JSONResponse({"error": "Subject not found."}, status_code=404)
+    key = str(body.get("key") or "")
+    if key not in mnemonic_rules.FIELDS:
+        return JSONResponse({"error": "Unknown field."}, status_code=400)
+
+    def items(value):
+        return [{"kind": str(x.get("kind") or ""), "text": str(x.get("text") or "")}
+                for x in value or [] if isinstance(x, dict) and x.get("text")]
+
+    meanings = items(body.get("meanings")) or items(record.payload["data"].get("meanings"))
+    text = str(body.get("text") or "")[:20000]
+    return {"rows": mnemonic_rules.check_field(store, record, key, text, meanings, items(body.get("readings")))}
 
 
 # For the server (Cloudflare Container): is the app up? No login needed.

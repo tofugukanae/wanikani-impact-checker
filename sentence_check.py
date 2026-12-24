@@ -335,7 +335,8 @@ def not_on_wanikani_words(tokens_a, tokens_c, taken_spans, wk_words):
         if token.surface in wk_words or token.dictionary_form in wk_words or token.base_verb in wk_words:
             return
         display = token.dictionary_form if token.dictionary_form not in ("", "*") else token.surface
-        found.setdefault(display, {"characters": display, "group": word_group(display, token), "begin": token.begin})
+        entry = found.setdefault(display, {"characters": display, "group": word_group(display, token), "begin": token.begin, "spans": []})
+        entry["spans"].append([token.begin, token.end])
 
     for token in tokens_c:
         if covered(token.begin, token.end, taken_spans):
@@ -353,8 +354,9 @@ def not_on_wanikani_words(tokens_a, tokens_c, taken_spans, wk_words):
 def check_text(text, tokenizer, vocabulary_subjects, kanji_subjects, index=None):
     """Returns (vocabulary found, kanji found, words not on WK (shown),
     kanji not on WK, parts: {vocabulary subject id: [WaniKani words inside it]},
-    words not on WK that are hidden (grammar, names)).
-    Each not-on-WK entry: {"characters", "group", "begin" (position in text)}."""
+    words not on WK that are hidden (grammar, names),
+    positions: {subject id: [[begin, end], …]} for the found vocabulary and kanji).
+    Each not-on-WK entry: {"characters", "group", "begin" (position in text), "spans"}."""
     index = index or VocabularyIndex(vocabulary_subjects)
     tokens_a = tokenize(tokenizer, text, MODE_A)
     tokens_c = tokenize(tokenizer, text, MODE_C)
@@ -362,9 +364,10 @@ def check_text(text, tokenizer, vocabulary_subjects, kanji_subjects, index=None)
 
     candidates = collect_matches(text, index, tokens_a, tokens_c, boundaries)
     chosen, taken_spans = choose_matches(candidates)
-    vocabulary = {}
+    vocabulary, positions = {}, {}
     for match in chosen:
         vocabulary.setdefault(match.subject.subject_id, match.subject)
+        positions.setdefault(match.subject.subject_id, []).append([match.begin, match.end])
 
     # Parts: WaniKani words inside a found word (道に迷う → 道, 迷う; 集中する → 集中).
     # They are shown next to the word, not as separate words.
@@ -392,8 +395,10 @@ def check_text(text, tokenizer, vocabulary_subjects, kanji_subjects, index=None)
         subject = kanji_by_character.get(character)
         if subject:
             kanji[subject.subject_id] = subject
+            positions.setdefault(subject.subject_id, []).append([position, position + 1])
         else:
-            kanji_not_on_wk.setdefault(character, {"characters": character, "group": "kanji", "begin": position})
+            entry = kanji_not_on_wk.setdefault(character, {"characters": character, "group": "kanji", "begin": position, "spans": []})
+            entry["spans"].append([position, position + 1])
 
     wk_words = set(index.by_characters)
     not_on_wk = not_on_wanikani_words(tokens_a, tokens_c, taken_spans, wk_words)
@@ -408,4 +413,5 @@ def check_text(text, tokenizer, vocabulary_subjects, kanji_subjects, index=None)
         list(kanji_not_on_wk.values()),
         parts,
         hidden,
+        positions,
     )

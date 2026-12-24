@@ -12,11 +12,27 @@ Two tools for WaniKani editors:
   WaniKani link or ID), then pick a content type:
   - Meaning / Reading (mnemonic + hint): loads the current text, shown as
     colored code (or as tags). Edit it, paste from Notion, "Copy for Notion"
-    (colors stay), and "Check" for Japanese taught after the subject's level.
+    (colors stay), and "Check": Japanese that isn't taught before the subject
+    (a later level, later in the lesson order, or kanji words not on WaniKani;
+    kana words are fine), and the rules from the Mnemonics and Style guidelines (mnemonic_rules.py):
+    highlighted meanings, radical order, meaning before the reading keyword,
+    reading in brackets, highlights used twice, no highlights in
+    hints, straight quotes, the wave dash 〜 (not ～ or ~), links…
+    The General Style Guidelines are checked too (style_rules.py), also in
+    sentences, collocations and their translations: spelling list, a.m./p.m.,
+    ordinals and numbers, spaces, ellipses, emoji, ワニカニ/トーフグ in Japanese…
+    The flagged parts are underlined in the text (⚠ amber line, ℹ blue dots); point at one to
+    see the message. The underlines are not part of the text and are never copied.
+    ⚠ = please look, ℹ = good to know. After changing a rule, run
+    `./venv/bin/python tools/mnemonic_rules_report.py` to try it on all items.
   - Context sentences / Collocations: draft fields filled with the current
-    text. Edit, add, remove or reorder (↑ ↓) rows, then Check: words taught after the
-    subject's level are marked, and a warning shows if the subject itself
-    isn't found. "Copy for Notion" copies them as a table.
+    text. Edit, add, remove or reorder (↑ ↓) rows, then Check. Collocations:
+    words not taught before the subject are marked. Sentences: words taught after the
+    subject's level are marked (sentences with later words should be placed
+    last; it's only a warning), and a warning shows if the subject itself
+    isn't found. "Copy for Notion" copies them as a table. For
+    sentences, a column on the right lists the vocab and kanji used with
+    their levels, and the words not on WaniKani; it is copied too.
   - Free text: the old Sentence checker. Paste Japanese text and see which
     WaniKani items it uses, and which words are not on WaniKani. It uses
     Sudachi to split words.
@@ -25,8 +41,9 @@ Two tools for WaniKani editors:
     (NEW, NEW 2, #2, "Draft 2"… — every column or row that is not CURRENT) into the fields, or the ticket's NEW sentences and
     collocations into the draft rows. "Check against meanings" picks which
     meaning list (current WaniKani, or a ticket version) the Check uses: the
-    highlighted meanings in mnemonics and hints must be in that list, and the
-    primary meaning must be highlighted. Read only (notion_ticket.py).
+    highlighted meanings in mnemonics must be visible meanings in that list
+    (allowed meanings can be mentioned, not highlighted), and the primary
+    meaning must be highlighted. Read only (notion_ticket.py).
 
 ## WaniKani data
 

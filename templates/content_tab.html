@@ -1,54 +1,141 @@
 {# The Content Checker tab (included in dashboard.html). It talks to the JSON
    routes /api/subjects, /api/subjects/<id> and /api/check-text in main.py. #}
 <style>
-  .cc-row { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 10px; }
-  .cc-row label { font-size: 13px; color: #555; display: flex; flex-direction: column; gap: 4px; }
-  .cc-row input, .cc-row select { font-size: 15px; padding: 6px; border: 1px solid #bbb; border-radius: 6px; }
-  .cc-hint { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; border: 1px solid #999; border-radius: 50%; font: italic bold 10px Georgia, serif; color: #666; cursor: help; vertical-align: 1px; margin-left: 3px; }
-  .cc-hint:hover, .cc-hint:focus { border-color: #111; color: #111; outline: none; }
-  .cc-hint { position: relative; }
-  .cc-hint:hover::after, .cc-hint:focus::after { content: attr(data-tip); position: absolute; left: -4px; top: 22px; width: 260px; padding: 8px 10px; background: #222; color: #fff; border-radius: 6px; font: normal 12px/1.4 Arial, sans-serif; z-index: 10; white-space: normal; text-align: left; box-shadow: 0 2px 8px rgba(0,0,0,.2); }
-  .cc-matches button { margin: 0 6px 6px 0; }
-  .cc-matches button.on, .cc-view button.on { background: #e8e8e8; }
-  .cc-info { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; background: #f3f3f1; border-radius: 8px; padding: 8px 12px; font-size: 13px; margin: 8px 0 12px; }
-  .cc-sub { font-size: 13px; color: #666; }
-  .cc-label { font-weight: bold; font-size: 13px; color: #333; margin: 10px 0 4px; }
-  .cc-editor { border: 1px solid #bbb; border-radius: 8px; padding: 12px; font-size: 15px; line-height: 1.9; min-height: 60px; white-space: pre-wrap; background: #fff; }
-  textarea.cc-editor { width: 100%; box-sizing: border-box; font: 14px/1.7 Menlo, monospace; }
-  .chip { font-family: SFMono-Regular, Menlo, monospace; font-size: 13px; padding: 1px 5px; border-radius: 4px; color: rgb(207, 81, 72); }
+  /* Neutral page; the only colors are WaniKani's subject colors and the result icons. */
+  .cc-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .cc-info, .cc-card, .cc-results { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); }
+  /* Sections: search (no box) → the subject → one card for the content → check results. */
+  .cc-panel { margin-bottom: 28px; }
+  .cc-card { overflow: clip; margin-bottom: 32px; }
+  .cc-card-body { padding: 4px 20px 20px; }
+  .cc-row { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
+  .cc-row + .cc-row, #cc-ticket-info + .cc-row { margin-top: 12px; }
+  .cc-row label { font-size: 13px; color: var(--muted); display: flex; flex-direction: column; gap: 5px; }
+  #cc-ticket { width: 440px; max-width: 100%; }
+  #cc-query { width: 260px; }
+
+  .cc-row input, .cc-row select, .cc-in, .cc-fill select, .cc-mline select {
+    box-sizing: border-box; background: #fff; border: 1px solid var(--line-strong); border-radius: 8px;
+    color: var(--ink); font-family: inherit; font-size: 14px; padding: 8px 11px; transition: border-color .12s, box-shadow .12s;
+  }
+  .cc-row input, .cc-row select { height: 37px; }
+  .cc-row select, .cc-fill select, .cc-mline select {
+    appearance: none; padding-right: 30px; background: #fff no-repeat right 11px center / 9px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6' fill='none' stroke='%236c6c78' stroke-width='1.6'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E");
+  }
+  .cc-fill select, .cc-mline select { font-size: 13px; padding: 5px 28px 5px 10px; }
+  .cc-fill select { max-width: 420px; }
+  .cc-mline select { margin-left: 6px; }
+  .cc-row input::placeholder, .cc-in::placeholder { color: #a3a3ad; }
+  .cc-row input:focus, .cc-row select:focus, .cc-in:focus, .cc-editor:focus, .cc-fill select:focus, .cc-mline select:focus {
+    outline: none; border-color: var(--ink); box-shadow: 0 0 0 3px rgba(28, 28, 33, .08);
+  }
+
+  .cc-primary { background: var(--ink); border-color: var(--ink); color: #fff; }
+  .cc-primary:hover:not(:disabled) { background: #3a3a42; border-color: #3a3a42; }
+  .cc-quiet { background: none; border-color: transparent; color: var(--muted); }
+  .cc-icon { min-width: 0; width: 30px; height: 30px; padding: 0; background: none; border-color: transparent; color: var(--muted); font-size: 14px; }
+
+  .cc-hint { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; border: 1px solid #b4b4be; border-radius: 50%; font-size: 10px; font-weight: 600; line-height: 1; color: var(--muted); cursor: help; vertical-align: 1px; margin-left: 4px; }
+  .cc-hint:hover, .cc-hint:focus { border-color: var(--ink); color: var(--ink); outline: none; }
+  .cc-hint:hover::after, .cc-hint:focus::after { content: attr(data-tip); position: absolute; left: -6px; top: 23px; width: 270px; padding: 10px 12px; background: var(--ink); color: #fff; border-radius: 8px; font-size: 12.5px; font-weight: 400; line-height: 1.5; z-index: 10; white-space: normal; text-align: left; box-shadow: 0 6px 20px rgba(0, 0, 0, .16); }
+
+  .cc-matches { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .cc-matches:not(:empty) { margin-top: 14px; }
+  .cc-matches button { min-width: 0; padding: 5px 11px; font-weight: 400; }
+  .cc-matches button.on, .cc-ticket button.on { border-color: var(--ink); font-weight: 500; }
+
+  .cc-info { padding: 18px 20px; margin-bottom: 16px; }
+  .cc-head { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+  .cc-head a { margin-left: auto; text-decoration: none; }
+  .cc-head a:hover { text-decoration: underline; }
+  .cc-char, .cc-kind { --subject: 102, 35, 197; color: rgb(var(--subject)); }
+  .cc-char-radical { --subject: 0, 112, 194; }
+  .cc-char-kanji { --subject: 197, 0, 93; }
+  .cc-char { font-size: 34px; font-weight: 500; line-height: 1.2; }
+  .cc-kind { padding: 3px 10px; border-radius: 99px; background: rgba(var(--subject), .08); font-size: 12.5px; font-weight: 500; }
+  .cc-fact { display: flex; gap: 12px; align-items: baseline; padding: 3px 0; }
+  .cc-fact-label { flex: none; width: 118px; font-size: 13px; color: var(--muted); }
+  .cc-fact-list { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+  .cc-fact-list b { font-weight: 650; }
+  .cc-comp { white-space: nowrap; margin-right: 8px; }
+  .cc-comp b { font-size: 16px; font-weight: 400; margin-right: 2px; }
+  .cc-sep { color: #c0c0c8; }
+
+  .cc-sub { font-size: 13px; color: var(--muted); }
+  .cc-section { display: flex; justify-content: space-between; align-items: center; min-height: 34px; padding: 10px 20px; border-bottom: 1px solid var(--line); }
+  .cc-heading { font-size: 16px; font-weight: 650; letter-spacing: -.01em; }
+  .cc-label { font-weight: 500; font-size: 13px; color: var(--muted); margin: 14px 0 6px; }
+  .cc-view { display: flex; gap: 2px; padding: 3px; background: #ebebee; border-radius: 9px; }
+  .cc-view button { min-width: 0; padding: 4px 12px; border: 0; border-radius: 6px; background: none; color: var(--muted); }
+  .cc-view button.on, .cc-view button.on:hover { background: #fff; color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, .1); }
+
+  .cc-editor { border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 14px 16px; font-size: 15px; line-height: 1.85; min-height: 60px; white-space: pre-wrap; background: #fff; }
+  textarea.cc-editor { display: block; width: 100%; box-sizing: border-box; color: var(--ink); font: 13.5px/1.75 SFMono-Regular, Menlo, Consolas, monospace; resize: vertical; }
+  .cc-editor .chip { cursor: pointer; }
+  /* The same colors as colored code in Notion. */
+  .chip { font-family: SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; padding: 1px 5px; border-radius: 4px; color: rgb(207, 81, 72); }
   .chip-radical { background: rgba(0, 124, 215, .094); }
   .chip-kanji { background: rgba(197, 0, 93, .086); }
   .chip-vocabulary { background: rgba(102, 35, 197, .086); }
   .chip-reading { background: rgba(135, 131, 120, .15); }
-  .cc-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; margin: 8px 0 4px; }
-  .cc-results { border: 1px solid #ddd; border-radius: 8px; margin-top: 6px; }
-  .cc-res { display: flex; gap: 10px; padding: 8px 12px; border-bottom: 1px solid #eee; font-size: 14px; }
+
+  .cc-actions { display: flex; gap: 8px; justify-content: flex-end; align-items: center; flex-wrap: wrap; margin: 12px 0; }
+  .cc-card .cc-actions { margin: 0; padding: 12px 20px; border-top: 1px solid var(--line); background: #fbfbfc; }
+  #cc-msg { margin-right: auto; }
+  #cc-msg button { min-width: 0; margin-left: 8px; }
+  .cc-result-head { margin: 0 0 4px; }
+  .cc-plain { padding: 12px 16px; white-space: pre-line; }
+  .cc-res { display: flex; gap: 12px; padding: 11px 16px; border-bottom: 1px solid #f0f0f2; }
   .cc-res:last-child { border-bottom: none; }
-  .cc-ic { font-weight: bold; width: 18px; flex: none; }
-  .cc-ok { color: #2e7d32; } .cc-warn { color: #b26a00; } .cc-note { color: #1565c0; }
-  .cc-sentence { border: 1px solid #ddd; border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; }
-  .cc-later { background: #fdf0d5; border-radius: 3px; padding: 0 2px; }
-  .cc-in { font-size: 14px; padding: 6px 8px; border: 1px solid #bbb; border-radius: 6px; }
-  .cc-picker { position: absolute; z-index: 20; display: flex; gap: 4px; padding: 5px; background: #fff; border: 1px solid #ccc; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.15); }
+  .cc-res .cc-sub { margin-top: 1px; }
+  .cc-ic { width: 16px; flex: none; text-align: center; font-weight: 600; }
+  .cc-ok { color: #2f7d4f; } .cc-warn { color: #9a5b00; } .cc-note { color: #3667a6; }
+
+  .cc-sentence { padding: 14px 20px 18px; }
+  .cc-sentence + .cc-sentence { border-top: 1px solid var(--line); }
+  .cc-add { padding: 8px 6px; border-top: 1px solid var(--line); }
+  .cc-sentence-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 0 -8px 6px 0; }
+  .cc-sentence-head .cc-label { margin: 0; }
+  .cc-tools { display: flex; gap: 2px; }
+  .cc-sentence .cc-in { width: 100%; }
+  .cc-sentence .cc-wrap { margin-bottom: 8px; }
+  textarea.cc-in { display: block; overflow: hidden; resize: none; line-height: 1.5; }
+  .cc-in[data-f="ja"] { font-size: 16px; }
+  .cc-cols { display: flex; gap: 20px; }
+  .cc-cols > :first-child { flex: 1; min-width: 0; }
+  .cc-items { flex: none; width: 170px; box-sizing: border-box; border-left: 1px solid var(--line); padding-left: 20px; line-height: 1.65; white-space: pre-line; }
+  .cc-items b { font-size: 12.5px; font-weight: 500; color: var(--muted); }
+  @media (max-width: 700px) { .cc-cols { flex-direction: column; gap: 6px; } .cc-items { width: 100%; border-left: none; padding: 0; } }
+  .cc-later { background: #fdf1d8; border-radius: 4px; padding: 1px 5px; }
+  .cc-label .cc-later { font-weight: 400; }
+
+  /* Flagged parts: underlined on top of the text (never part of the text itself). */
+  ::highlight(cc-warn) { text-decoration: underline solid #e0a030 2px; text-underline-offset: 4px; }
+  ::highlight(cc-note) { text-decoration: underline dotted #3f7fd0 2px; text-underline-offset: 4px; }
+  .cc-wrap { position: relative; }
+  .cc-mirror { position: absolute; inset: 0; box-sizing: border-box; border: 1px solid transparent; color: transparent; overflow: hidden; pointer-events: none; white-space: pre-wrap; overflow-wrap: break-word; }
+  .cc-tip { position: fixed; z-index: 30; max-width: 340px; padding: 10px 12px; background: var(--ink); color: #fff; border-radius: 8px; font-size: 13px; line-height: 1.45; pointer-events: none; box-shadow: 0 6px 20px rgba(0, 0, 0, .16); }
+  .cc-tip[hidden] { display: none; }
+  .cc-tip div + div { margin-top: 8px; }
+  .cc-tip small { display: block; font-size: 12px; color: #c9c9d2; }
+  .cc-picker { position: absolute; z-index: 20; display: flex; gap: 4px; padding: 5px; background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgba(0, 0, 0, .12); }
   .cc-picker[hidden] { display: none; }
-  .cc-picker button { min-width: 0; padding: 3px 8px; border: 1px solid transparent; font-weight: 400; cursor: pointer; }
-  .cc-picker button:hover { border-color: #999; }
-  .cc-editor .chip { cursor: pointer; }
-  .cc-ticket { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; background: #fdf6e3; border: 1px solid #e0c46c; border-radius: 8px; padding: 6px 12px; margin: -2px 0 12px; font-size: 14px; }
-  .cc-ticket button { min-width: 0; }
-  .cc-ticket button.on { background: #e8e8e8; }
-  .cc-mline { flex-basis: 100%; display: flex; gap: 12px; flex-wrap: wrap; align-items: center; border-top: 1px solid #e2e2dc; padding-top: 6px; }
-  .cc-mline select { font-size: 13px; padding: 3px; border: 1px solid #bbb; border-radius: 6px; margin-left: 4px; }
-  .cc-fill { display: flex; gap: 6px; align-items: center; margin: 0 0 6px; }
-  .cc-fill select { font-size: 13px; padding: 3px; border: 1px solid #bbb; border-radius: 6px; max-width: 420px; }
-  .cc-fill button { min-width: 0; }
+  .cc-picker button { min-width: 0; padding: 4px 9px; border: 1px solid transparent; font-weight: 400; }
+  .cc-picker button:hover { border-color: var(--line-strong); }
+  .cc-ticket { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 12px; margin-top: 12px; }
+  .cc-ticket button { min-width: 0; padding: 5px 11px; font-weight: 400; }
+  .cc-mline { display: flex; gap: 8px 14px; flex-wrap: wrap; align-items: center; border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; font-size: 13px; }
+  .cc-fill { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0 0 8px; }
+  .cc-fill button { min-width: 0; padding: 6px 11px; }
 </style>
 
-<h1>Content Checker</h1>
+<h1 class="cc-title">Content Checker</h1>
 
+<div class="cc-panel">
 <div class="cc-row">
   <label><span>Ticket <span class="cc-hint" tabindex="0" role="button" onclick="event.preventDefault(); this.focus();" aria-label="Help" data-tip="Optional. Paste a Content Hub ticket link, then choose one of its subjects. You can fill the drafts with a version from the ticket (NEW, NEW 2…) and check them against the ticket's new meanings. Read only: nothing is changed in Notion.">i</span></span>
-    <input id="cc-ticket" style="width: 420px;" autocomplete="off" placeholder="Content Hub ticket link">
+    <input id="cc-ticket" autocomplete="off" placeholder="Content Hub ticket link">
   </label>
   <button id="cc-ticket-load" type="button">Load ticket</button>
 </div>
@@ -56,7 +143,7 @@
 
 <div class="cc-row">
   <label><span>Subject <span class="cc-hint" tabindex="0" role="button" onclick="event.preventDefault(); this.focus();" aria-label="Help" data-tip="Type characters, a meaning, a WaniKani link, or a subject ID. Then press Enter or Search.">i</span></span>
-    <input id="cc-query" style="width: 260px;" autocomplete="off">
+    <input id="cc-query" autocomplete="off">
   </label>
   <label>Content type
     <select id="cc-type">
@@ -67,9 +154,10 @@
       <option value="free">Free text (no subject)</option>
     </select>
   </label>
-  <button id="cc-search" type="button">Search</button>
+  <button id="cc-search" class="cc-primary" type="button">Search</button>
 </div>
 <div id="cc-matches" class="cc-matches"></div>
+</div>
 <div id="cc-info"></div>
 <div id="cc-body"></div>
 
@@ -191,14 +279,17 @@
   function renderInfo() {
     if (!subject) { el("cc-info").innerHTML = ""; return; }
     const s = subject;
-    const comps = s.components.length ? `<span class="cc-sub">${s.type === "kanji" ? "Radicals" : "Components"}: ` + s.components.map((c) =>
-      `<span class="chip chip-${c.type === "radical" ? "radical" : c.type === "kanji" ? "kanji" : "vocabulary"}">${esc(c.meaning.toLowerCase())}</span> ${esc(c.characters)}`).join(" · ") + "</span>" : "";
-    const readings = s.readings.filter((r) => ["primary", "alternative"].includes(r.kind));
-    el("cc-info").innerHTML = `<div class="cc-info"><span style="font-size: 22px;">${esc(s.characters || "(image)")}</span>
-      <span>${esc(s.type_label)} · Level ${s.level}</span>${comps}
-      <span class="cc-sub">Meanings: ${s.meanings.map((m) => esc(m.text)).join(", ")}</span>
-      ${readings.length ? `<span class="cc-sub">Readings: ${readings.map((r) => esc(r.text) + (r.type ? ` (${esc(r.type)})` : "")).join(", ")}</span>` : ""}
-      <a href="${esc(s.admin_url)}" target="_blank" class="cc-sub">WK Admin ↗</a>${ticketMeaningsHtml()}</div>`;
+    const row = (label, html) => html ? `<div class="cc-fact"><span class="cc-fact-label">${label}</span><span class="cc-fact-list">${html}</span></div>` : "";
+    const comps = s.components.map((c) =>
+      `<span class="cc-comp"><b lang="ja">${esc(c.characters)}</b> <span class="chip chip-${c.type === "radical" ? "radical" : c.type === "kanji" ? "kanji" : "vocabulary"}">${esc(c.meaning.toLowerCase())}</span></span>`).join("");
+    const meanings = (kind) => s.meanings.filter((m) => m.kind === kind).map((m) => `<span>${esc(m.text)}</span>`).join('<span class="cc-sep">·</span>');
+    const readings = s.readings.filter((r) => ["primary", "alternative"].includes(r.kind))
+      .map((r) => `<span><span lang="ja">${esc(r.text)}</span>${r.type ? ` <span class="cc-sub">(${esc(r.type)})</span>` : ""}</span>`).join('<span class="cc-sep">·</span>');
+    el("cc-info").innerHTML = `<div class="cc-info">
+      <div class="cc-head"><span class="cc-char cc-char-${esc(s.type)}" lang="ja">${esc(s.characters || "(image)")}</span>
+        <span class="cc-kind cc-char-${esc(s.type)}">${esc(s.type_label)} · Level ${s.level}</span>
+        <a href="${esc(s.admin_url)}" target="_blank" class="cc-sub">WK Admin ↗</a></div>
+      ${row(s.type === "kanji" ? "Radicals" : "Components", comps)}${row("Primary meaning", `<b>${meanings("primary")}</b>`)}${row("Alt meanings", meanings("alternative"))}${row("Readings", readings)}${ticketMeaningsHtml()}</div>`;
     const select = el("cc-mver");
     if (select) select.onchange = () => { meaningVersion = select.value; renderInfo(); if (el("cc-results")) el("cc-results").innerHTML = ""; };
   }
@@ -259,7 +350,10 @@
 
   // --- Content types ------------------------------------------------------
 
+  function grow(textarea) { textarea.style.height = "auto"; textarea.style.height = `${textarea.scrollHeight + 2}px`; }
+
   function render() {
+    clearFlags();
     const type = el("cc-type").value;
     const body = el("cc-body");
     if (type === "free") return renderFree(body);
@@ -271,19 +365,20 @@
   }
 
   function renderFields(body, fields) {
-    body.innerHTML = `<div style="display: flex; justify-content: space-between; align-items: center;">
-        <span class="cc-sub">Current WaniKani text. Edit it, or paste from Notion (colors are kept). Select text and press ⌘E to make code; click code to change its color.</span>
-        <span class="cc-view"><button type="button" data-view="colors">Colors</button><button type="button" data-view="tags">Tags</button></span></div>` +
-      fields.map((f) => `<div class="cc-label">${esc(f.label)}${filledFrom[f.key] ? ` <span class="cc-later" style="font-weight: normal;">from ticket ${esc(filledFrom[f.key])}</span>` : ""}</div>` + fillRow(f.key) + (view === "tags"
-        ? `<textarea class="cc-editor" data-key="${f.key}" rows="5">${esc(texts[f.key])}</textarea>`
+    body.innerHTML = `<div class="cc-card"><div class="cc-section">
+        <span class="cc-heading">${el("cc-type").value === "reading" ? "Reading" : "Meaning"} <span class="cc-hint" tabindex="0" role="button" aria-label="Help" data-tip="Current WaniKani text. Edit it, or paste from Notion (colors are kept). Select text and press ⌘E to make code; click code to change its color.">i</span></span>
+        <span class="cc-view"><button type="button" data-view="colors">Colors</button><button type="button" data-view="tags">Tags</button></span></div><div class="cc-card-body">` +
+      fields.map((f) => `<div class="cc-label">${esc(f.label)}${filledFrom[f.key] ? ` <span class="cc-later">from ticket ${esc(filledFrom[f.key])}</span>` : ""}</div>` + fillRow(f.key) + (view === "tags"
+        ? `<div class="cc-wrap"><textarea class="cc-editor" data-key="${f.key}" rows="3">${esc(texts[f.key])}</textarea></div>`
         : `<div class="cc-editor" contenteditable="true" data-key="${f.key}">${markupToHtml(texts[f.key])}</div>`)).join("") +
-      `<div class="cc-actions"><button type="button" id="cc-reset">Reset to current</button><button type="button" id="cc-copy">Copy for Notion</button><button type="button" id="cc-check">Check</button></div>
-       <div id="cc-msg" class="cc-sub" style="text-align: right; min-height: 18px;"></div><div id="cc-results"></div>`;
+      `</div><div class="cc-actions"><span id="cc-msg" class="cc-sub"></span><button type="button" id="cc-reset" class="cc-quiet">Reset to current</button><button type="button" id="cc-copy">Copy for Notion</button><button type="button" id="cc-check" class="cc-primary">Check</button></div></div>
+       <div id="cc-results"></div>`;
     body.querySelectorAll(".cc-view button").forEach((b) => {
       b.classList.toggle("on", b.dataset.view === view);
       b.onclick = () => { saveEditors(); view = b.dataset.view; render(); };
     });
     body.querySelectorAll("[contenteditable]").forEach((editor) => editor.addEventListener("paste", onPaste));
+    body.querySelectorAll("textarea.cc-editor").forEach((editor) => { grow(editor); editor.oninput = () => grow(editor); });
     el("cc-reset").onclick = () => { fields.forEach((f) => { texts[f.key] = f.text; delete filledFrom[f.key]; }); render(); el("cc-msg").textContent = "Back to the current WaniKani text."; };
     body.querySelectorAll("[data-fill]").forEach((b) => b.onclick = () => {
       saveEditors();
@@ -340,59 +435,208 @@
     } catch (error) { el("cc-msg").textContent = "Copy failed: " + error.message; }
   }
 
+  // --- Underlined parts and their messages ----------------------------------
+  // The checks give positions ("spans") in the markup. The browser draws the
+  // underlines with the CSS Custom Highlight API, so the text itself (and what
+  // is copied) doesn't change. A textarea can't be underlined, so an invisible
+  // copy of its text lies on top and carries the underlines.
+
+  let flags = [];   // {field, kind, title, detail, ranges}
+  const tip = document.createElement("div");
+  tip.className = "cc-tip";
+  tip.hidden = true;
+  tip.setAttribute("role", "tooltip");
+  document.body.appendChild(tip);
+
+  // Each character in the editor, in the same order as nodeToMarkup reads them.
+  function editorChars(node, out = []) {
+    node.childNodes.forEach((child, index) => {
+      if (child.nodeType === Node.TEXT_NODE) {
+        for (let i = 0; i < child.data.length; i++) if (child.data[i] !== "\u200B") out.push([child, i]);
+        return;
+      }
+      if (child.nodeType !== Node.ELEMENT_NODE) return;
+      const name = child.nodeName.toLowerCase();
+      if (name === "br") { out.push(null); return; }
+      if (["div", "p"].includes(name) && index > 0) out.push(...(name === "p" ? [null, null] : [null]));
+      if (child.dataset?.tag || tagFromNotion(child)) {
+        const walker = document.createTreeWalker(child, NodeFilter.SHOW_TEXT);
+        let text;
+        while ((text = walker.nextNode())) for (let i = 0; i < text.data.length; i++) out.push([text, i]);
+        return;
+      }
+      editorChars(child, out);
+    });
+    return out;
+  }
+
+  // chars[position in the markup] = [text node, index] (or null: a tag or a line break).
+  function markupChars(field, markup) {
+    if (field.nodeName === "TEXTAREA") {
+      let mirror = field.parentNode.querySelector(".cc-mirror");
+      if (!mirror) {
+        mirror = document.createElement("div");
+        mirror.className = "cc-mirror";
+        mirror.setAttribute("aria-hidden", "true");
+        const style = getComputedStyle(field);
+        for (const p of ["fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "padding", "tabSize"]) mirror.style[p] = style[p];
+        field.after(mirror);
+      }
+      mirror.textContent = field.value;
+      const node = mirror.firstChild;
+      return field.value === markup && node ? [...Array(markup.length)].map((_, i) => [node, i]) : [];
+    }
+    const chars = editorChars(field);
+    const out = [];
+    const tags = /<\/?(?:radical|kanji|vocabulary|reading|ja)>/g;
+    let next = 0, last = 0, tag;
+    const copy = (to) => { for (; last < to; last++) out.push(chars[next++] ?? null); };
+    while ((tag = tags.exec(markup))) { copy(tag.index); for (; last < tags.lastIndex; last++) out.push(null); }
+    copy(markup.length);
+    return next === chars.length ? out : [];   // the text changed: no underlines
+  }
+
+  function addFlags(field, markup, list) {
+    if (!window.CSS?.highlights || !field) return;
+    const found = list.filter((f) => f.spans && f.spans.length && f.kind !== "ok");
+    if (!found.length) return;
+    const chars = markupChars(field, markup);
+    for (const f of found) {
+      const ranges = [];
+      for (const [a, b] of f.spans) {
+        const part = chars.slice(a, b).filter(Boolean);
+        if (!part.length) continue;
+        const range = document.createRange();
+        range.setStart(...part[0]);
+        range.setEnd(part[part.length - 1][0], part[part.length - 1][1] + 1);
+        ranges.push(range);
+      }
+      if (ranges.length) flags.push({ field, kind: f.kind, title: f.title, detail: f.detail, ranges });
+    }
+    drawFlags();
+  }
+
+  function checkedMessage() { return flags.length ? "Checked. Point at an underlined part to see why." : "Checked."; }
+
+  function drawFlags() {
+    if (!window.CSS?.highlights) return;
+    for (const kind of ["note", "warn"]) {
+      const highlight = new Highlight(...flags.filter((f) => f.kind === kind).flatMap((f) => f.ranges));
+      highlight.priority = kind === "warn" ? 1 : 0;
+      CSS.highlights.set(`cc-${kind}`, highlight);
+    }
+    tip.hidden = true;
+  }
+
+  // All underlines, or only those of one field (after it was edited).
+  function clearFlags(field) {
+    if (!flags.length) return;
+    flags = field ? flags.filter((f) => f.field !== field) : [];
+    drawFlags();
+  }
+
+  function showTip(event) {
+    let box = null;
+    const under = flags.filter((f) => f.ranges.some((range) => [...range.getClientRects()].some((r) => {
+      const inside = event.clientX >= r.left - 1 && event.clientX <= r.right + 1 && event.clientY >= r.top - 2 && event.clientY <= r.bottom + 6;
+      if (inside && !box) box = r;
+      return inside;
+    })));
+    if (!under.length) { tip.hidden = true; return; }
+    under.sort((a, b) => (a.kind === "warn" ? 0 : 1) - (b.kind === "warn" ? 0 : 1));
+    tip.innerHTML = under.map((f) => `<div>${f.kind === "warn" ? "⚠" : "ℹ"} ${esc(f.title)}${f.detail ? `<small>${esc(f.detail)}</small>` : ""}</div>`).join("");
+    tip.hidden = false;
+    const size = tip.getBoundingClientRect();
+    tip.style.left = `${Math.max(8, Math.min(box.left, innerWidth - size.width - 8))}px`;
+    tip.style.top = `${box.top - size.height - 8 >= 8 ? box.top - size.height - 8 : box.bottom + 10}px`;
+  }
+
+  el("cc-body").addEventListener("mousemove", (e) => { if (flags.length) showTip(e); });
+  el("cc-body").addEventListener("mouseleave", () => { tip.hidden = true; });
+  window.addEventListener("scroll", () => { tip.hidden = true; }, true);
+  window.addEventListener("resize", () => document.querySelectorAll("#cc-body textarea.cc-in, #cc-body textarea.cc-editor[data-key]").forEach(grow));
+
   async function checkFields(fields) {
+    clearFlags();
+    const marks = [];
     saveEditors();
     el("cc-msg").textContent = "Checking…";
     const groups = [];
+    const post = (url, data) => api(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+    const source = meaningVersion ? `the ticket's ${meaningVersion} meanings` : "the current WaniKani meanings";
+    const ticketReadings = ticketPart && ticketPart.readings.length && (meaningVersion || !ticketPart.meanings.length)
+      ? ticketPart.readings[ticketPart.readings.length - 1].items : null;
+    let fixable = false;
     for (const f of fields) {
-      const japanese = [...(texts[f.key] || "").matchAll(/<ja>([\s\S]*?)<\/ja>/g)].map((m) => m[1]).join("\n");
-      const rows = f.key.startsWith("meaning") ? meaningRows(texts[f.key] || "") : [];
-      if (japanese) {
-        const result = await api("/api/check-text", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: japanese }) });
+      const text = texts[f.key] || "";
+      const checked = await post("/api/check-field", { id: subject.id, key: f.key, text, meanings: chosenMeanings(), readings: ticketReadings });
+      if (checked.rows.some((r) => r.fix)) fixable = true;
+      const rows = checked.rows.filter((r) => r.kind !== "ok").map((r) => [r.kind, esc(r.title), esc(r.detail)]);
+      const japanese = japaneseIn(text);
+      marks.push([f.key, text, checked.rows]);
+      if (japanese.text) {
+        const result = await post("/api/check-text", { text: japanese.text, id: subject.id });
         rows.push(...laterRows(result));
-      } else rows.push(["ok", "No Japanese in this text", ""]);
+        marks.push([f.key, text, result.untaught.filter((w) => w.reason !== "kana").map((w) => ({
+          ...untaughtMessage(w), spans: w.spans.map(([a, b]) => [japanese.origin[a], japanese.origin[b - 1] + 1]) }))]);
+      }
+      // One ✅ per text, when it has no warnings. The ℹ notes are still listed.
+      if (text.trim() && !rows.some(([kind]) => kind === "warn")) rows.unshift(["ok", "No warnings", ""]);
       groups.push([f.label, rows]);
     }
-    el("cc-results").innerHTML = groups.map(([label, rows]) => `<div class="cc-label">${esc(label)}</div>` + resultsBox(rows)).join("") +
-      `<p class="cc-sub">More checks (radical order, quotes, reading keyword…) are coming next.</p>`;
-    el("cc-msg").textContent = "Checked.";
+    el("cc-results").innerHTML = `<div class="cc-heading cc-result-head">Check results <span class="cc-hint" tabindex="0" role="button" aria-label="Help" data-tip="Meanings are checked against ${esc(source)}. ⚠ = please look, ℹ = good to know (often fine).">i</span></div>` +
+      groups.filter(([, rows]) => rows.length).map(([label, rows]) => `<div class="cc-label">${esc(label)}</div>` + resultsBox(rows)).join("") +
+      (fixable ? `<div class="cc-actions"><button type="button" id="cc-fix">Fix quotes and tildes</button></div>` : "");
+    for (const [key, text, list] of marks) addFlags(document.querySelector(`#cc-body .cc-editor[data-key="${key}"]`), text, list);
+    if (fixable) el("cc-fix").onclick = () => {
+      saveEditors();
+      fields.forEach((f) => texts[f.key] = waveDash(straight(texts[f.key] || "")));
+      render();
+      el("cc-check").click();
+    };
+    el("cc-msg").textContent = checkedMessage();
   }
 
-  // Highlighted meanings in a mnemonic/hint vs the chosen meaning list.
-  function meaningRows(markup) {
-    const tag = subject.type === "kanji" ? "kanji" : subject.type === "radical" ? "radical" : "vocabulary";
-    const norm = (x) => x.toLowerCase().replace(/[‘’“”"'.,!?;:()]/g, "").replace(/^(to|the|a|an) /, "").replace(/\s+/g, " ").trim();
-    const list = chosenMeanings();
-    const source = meaningVersion ? `the ticket's ${meaningVersion} meanings` : "the current WaniKani meanings";
-    const ok = new Map(list.filter((m) => ["primary", "alternative", "allowed"].includes(m.kind)).map((m) => [norm(m.text), m]));
-    const bad = new Map(list.filter((m) => ["warned", "blocked"].includes(m.kind)).map((m) => [norm(m.text), m]));
-    const marked = [...markup.matchAll(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, "g"))].map((m) => m[1]);
-    const rows = [];
-    if (!marked.length) return [["note", `No ${tag} highlight in this text`, ""]];
-    const unknown = marked.filter((x) => !ok.has(norm(x)));
-    for (const x of new Set(unknown)) {
-      const b = bad.get(norm(x));
-      rows.push(["warn", `“${esc(x)}” is highlighted, but it is ${b ? `<b>${esc(b.kind)}</b> in` : "not in"} ${source}`, ""]);
-    }
-    const primary = list.find((m) => m.kind === "primary");
-    if (primary && !marked.some((x) => norm(x) === norm(primary.text))) {
-      rows.push(["warn", `The primary meaning “${esc(primary.text)}” is not highlighted`, `Checked against ${source}.`]);
-    }
-    if (!rows.length) rows.push(["ok", `Highlighted meanings match ${source}`, marked.map(esc).join(", ")]);
-    return rows;
+  // The Japanese in a text: inside <ja>, and also without <ja> (typed or pasted from Notion).
+  // origin[position in this text] = position in the markup.
+  function japaneseIn(markup) {
+    const out = { text: "", origin: [] };
+    const add = (text, at) => {
+      if (out.text) { out.text += "\n"; out.origin.push(at); }
+      for (let i = 0; i < text.length; i++) out.origin.push(at + i);
+      out.text += text;
+    };
+    for (const m of markup.matchAll(/<ja>([\s\S]*?)<\/ja>/g)) if (m[1]) add(m[1], m.index + 4);
+    // The rest, with the tags and the <ja> parts blanked out (same length).
+    const rest = markup.replace(/<ja>[\s\S]*?<\/ja>|<[^>]+>/g, (x) => " ".repeat(x.length));
+    for (const m of rest.matchAll(/[\u3005\u3040-\u30ff\u3400-\u9fff]+/g)) add(m[0], m.index);
+    return out;
   }
 
+  // The hover message for one word that isn't taught yet.
+  function untaughtMessage(w) {
+    return { kind: "warn", title: w.reason === "not_on_wk" ? `${w.characters} isn't taught on WaniKani`
+      : w.reason === "level" ? `${w.characters} is taught later: level ${w.level}`
+      : `${w.characters} is taught later in level ${w.level}`,
+      detail: "Use Japanese that is taught before this item." };
+  }
+
+  // Everything except context sentences: Japanese the learner doesn't know yet
+  // (a later level, or later in the lesson order of the same level).
   function laterRows(result) {
-    const later = result.items.filter((i) => i.level > subject.level);
-    const rows = later.length
-      ? [["warn", `Japanese taught after level ${subject.level}`, later.map((i) => `${esc(i.characters)} (level ${i.level})`).join(", ")]]
-      : [["ok", `No Japanese taught after level ${subject.level}`, ""]];
-    if (result.not_on_wk) rows.push(["note", "Not on WaniKani", esc(result.not_on_wk).replace(/\n/g, ", ")]);
+    const list = (reason) => result.untaught.filter((w) => w.reason === reason);
+    const names = (words) => words.map((w) => esc(w.characters) + (w.reason === "level" ? ` (level ${w.level})` : "")).join(", ");
+    const rows = [];
+    const add = (kind, reason, title) => { if (list(reason).length) rows.push([kind, title, names(list(reason))]); };
+    add("warn", "level", `Japanese taught after level ${subject.level}`);
+    add("warn", "order", `Japanese taught after this item, later in level ${subject.level}`);
+    add("warn", "not_on_wk", "Japanese not taught on WaniKani");
+    add("note", "kana", "Kana words not on WaniKani (fine to use)");
     return rows;
   }
 
   function resultsBox(rows) {
-    const icon = { ok: "✓", warn: "⚠", note: "ℹ" };
+    const icon = { ok: "✅", warn: "⚠", note: "ℹ" };
     return `<div class="cc-results">` + rows.map(([kind, title, detail]) =>
       `<div class="cc-res"><span class="cc-ic cc-${kind}">${icon[kind]}</span><div><div>${title}</div>${detail ? `<div class="cc-sub">${detail}</div>` : ""}</div></div>`).join("") + `</div>`;
   }
@@ -410,24 +654,34 @@
     if (!drafts[kind]) drafts[kind] = currentRows(kind).map((r, i) => ({ ...r, orig: i }));
     const rows = drafts[kind];
     const current = currentRows(kind);
-    body.innerHTML = `<p class="cc-sub">Draft ${title.toLowerCase()} for ${esc(subject.characters)}, filled with ${filledFrom[kind] ? "the ticket's rows" : "the current WaniKani text"}. Edit, add or remove rows, then Check (words taught after level ${subject.level} are marked).</p>` +
+    body.innerHTML = `<div class="cc-card"><div class="cc-section"><span class="cc-heading">${title} <span class="cc-hint" tabindex="0" role="button" aria-label="Help" data-tip="Draft ${title.toLowerCase()} for ${esc(subject.characters)}, filled with ${filledFrom[kind] ? "the ticket's rows" : "the current WaniKani text"}. Edit, add or remove rows, then Check (words taught after ${isColl ? "this item" : `level ${subject.level}`} are marked).">i</span></span></div>` +
       rows.map((r, i) => {
         const before = r.orig != null ? current[r.orig] : null;
         const edited = before && (before.ja !== r.ja || before.en !== r.en || (isColl && before.pattern !== r.pattern));
         const labels = [!before ? "new" : "", edited ? "edited" : "", before && r.orig !== i ? `moved from #${r.orig + 1}` : ""].filter(Boolean);
         return `<div class="cc-sentence" data-i="${i}">
-          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
-            <span class="cc-label" style="margin: 0;">${isColl ? "Collocation" : "Sentence"} #${i + 1}${labels.map((l) => ` <span class="cc-later" style="font-weight: normal;">${l}</span>`).join("")}</span>
-            <span><button type="button" data-move="${i}" data-by="-1" title="Move up" ${i === 0 ? "disabled" : ""}>↑</button><button type="button" data-move="${i}" data-by="1" title="Move down" ${i === rows.length - 1 ? "disabled" : ""}>↓</button> <button type="button" data-remove="${i}" title="Remove this row">✕</button></span></div>
-          ${isColl ? `<input class="cc-in" data-f="pattern" value="${esc(r.pattern)}" placeholder="Pattern of use (e.g. 〜の向こう)" style="width: 100%; box-sizing: border-box; margin-top: 6px;">` : ""}
-          <input class="cc-in" data-f="ja" value="${esc(r.ja)}" placeholder="Japanese" lang="ja" style="width: 100%; box-sizing: border-box; margin-top: 6px; font-size: 16px;">
-          <input class="cc-in" data-f="en" value="${esc(r.en)}" placeholder="English" style="width: 100%; box-sizing: border-box; margin-top: 6px;">
+          <div class="cc-sentence-head">
+            <span class="cc-label">${isColl ? "Collocation" : "Sentence"} #${i + 1}${labels.map((l) => ` <span class="cc-later">${l}</span>`).join("")}</span>
+            <span class="cc-tools"><button type="button" class="cc-icon" data-move="${i}" data-by="-1" title="Move up" ${i === 0 ? "disabled" : ""}>↑</button><button type="button" class="cc-icon" data-move="${i}" data-by="1" title="Move down" ${i === rows.length - 1 ? "disabled" : ""}>↓</button><button type="button" class="cc-icon" data-remove="${i}" title="Remove this row">✕</button></span></div>
+          <div class="cc-cols"><div>
+          ${isColl ? `<div class="cc-wrap"><textarea class="cc-in" data-f="pattern" rows="1" placeholder="Pattern of use (e.g. 〜の向こう)">${esc(r.pattern)}</textarea></div>` : ""}
+          <div class="cc-wrap"><textarea class="cc-in" data-f="ja" rows="1" placeholder="Japanese" lang="ja">${esc(r.ja)}</textarea></div>
+          <div class="cc-wrap"><textarea class="cc-in" data-f="en" rows="1" placeholder="English">${esc(r.en)}</textarea></div>
           ${edited ? `<div class="cc-sub" style="margin-top: 4px;">Current: ${isColl ? esc(before.pattern) + " · " : ""}${esc(before.ja)} / ${esc(before.en)}</div>` : ""}
-          <div id="cc-s${i}" class="cc-sub" style="margin-top: 4px;"></div></div>`;
+          <div id="cc-s${i}" class="cc-sub" style="margin-top: 4px;"></div></div>
+          ${isColl ? "" : `<div id="cc-items${i}" class="cc-items" lang="ja">${itemsHtml(r)}</div>`}</div></div>`;
       }).join("") +
-      `<div class="cc-actions">${ticketRows(kind) ? `<button type="button" id="cc-fill">Fill from ticket: ${esc(ticketPart[kind + "_from"] || "")} (${ticketRows(kind).length})</button>` : ""}<button type="button" id="cc-add">+ Add ${isColl ? "collocation" : "sentence"}</button><button type="button" id="cc-reset">Reset to current</button><button type="button" id="cc-copy">Copy for Notion</button><button type="button" id="cc-check">Check</button></div>
-       <div id="cc-msg" class="cc-sub" style="text-align: right; min-height: 18px;"></div>`;
+      `<div class="cc-add"><button type="button" id="cc-add" class="cc-quiet">+ Add ${isColl ? "collocation" : "sentence"}</button></div><div class="cc-actions"><span id="cc-msg" class="cc-sub"></span>${ticketRows(kind) ? `<button type="button" id="cc-fill">Fill from ticket: ${esc(ticketPart[kind + "_from"] || "")} (${ticketRows(kind).length})</button>` : ""}<button type="button" id="cc-reset" class="cc-quiet">Reset to current</button><button type="button" id="cc-copy">Copy for Notion</button><button type="button" id="cc-check" class="cc-primary">Check</button></div></div>`;
+    // Long texts wrap, and the box grows with them. A text is always one line.
+    body.querySelectorAll("textarea.cc-in").forEach((input) => {
+      grow(input);
+      input.onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) e.preventDefault(); };
+    });
     body.querySelectorAll(".cc-in").forEach((input) => input.oninput = () => {
+      if (input.nodeName === "TEXTAREA") {
+        if (/[\r\n]/.test(input.value)) input.value = input.value.replace(/\s*[\r\n]+\s*/g, input.dataset.f === "en" ? " " : "").trim();
+        grow(input);
+      }
       rows[Number(input.closest("[data-i]").dataset.i)][input.dataset.f] = input.value;
     });
     body.querySelectorAll("[data-move]").forEach((b) => b.onclick = () => {
@@ -460,34 +714,94 @@
     return rows && rows.length ? rows : null;
   }
 
+  // Context sentences: the vocab and kanji used, with their levels (the right column).
+  function itemsHtml(r) {
+    if (!r.items || r.itemsFor !== r.ja) return "";
+    return esc(r.items).replace(/^(Vocab|Kanji|Not on WK)$/gm, "<b>$1</b>")
+      .replace(/([^\s(,←]+) \((\d+)\)/g, (m, word, level) => Number(level) > subject.level ? `<span class="cc-later">⚠ ${m}</span>` : m);
+  }
+
+  function keepItems(r, ja, result) {
+    // A kanji like 編 can be taught as a kanji but not as a word: it's already in the list.
+    const missing = result.not_on_wk.split("\n").filter((x) => x && !result.items.some((w) => w.characters === x));
+    r.items = (result.detected_items || "No items detected") + (missing.length ? `\n\nNot on WK\n${missing.join("\n")}` : "");
+    r.itemsFor = ja;
+  }
+
   async function checkRows(rows, isColl) {
+    clearFlags();
+    let fixable = false;
     for (const [i, r] of rows.entries()) {
       const out = el(`cc-s${i}`);
       if (!out) continue;
-      if (!r.ja.trim()) { out.textContent = ""; continue; }
+      if (!r.ja.trim()) { out.textContent = ""; if (el(`cc-items${i}`)) el(`cc-items${i}`).textContent = ""; continue; }
       out.textContent = "Checking…";
       try {
-        const result = await api("/api/check-text", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: r.ja }) });
-        const words = result.items.map((w) => w.level > subject.level ? `<span class="cc-later">⚠ ${esc(w.characters)} (${w.level})</span>` : `${esc(w.characters)} (${w.level})`);
-        const missing = !result.items.some((w) => w.id === subject.id) ? ` · <span class="cc-warn">⚠ ${esc(subject.characters)} not found</span>` : "";
-        out.innerHTML = (words.join(" · ") || "No WaniKani items found") + missing +
-          (result.not_on_wk ? ` · <span class="cc-note">not on WK: ${esc(result.not_on_wk).replace(/\n/g, ", ")}</span>` : "");
+        const ja = r.ja, en = r.en || "";
+        const result = await api("/api/check-text", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: ja, en, id: subject.id }) });
+        const flagged = isColl ? result.untaught.filter((w) => w.reason !== "kana") : [];
+        const notOnWk = isColl ? result.untaught.filter((w) => w.reason === "kana").map((w) => w.characters).join(", ") : "";
+        const early = new Map(flagged.map((w) => [w.characters, w]));
+        const isLater = (w) => isColl ? early.has(w.characters) : w.level > subject.level;
+        const words = result.items.map((w) => isLater(w) ? `<span class="cc-later">⚠ ${esc(w.characters)} (${w.level}${isColl && early.get(w.characters).reason === "order" ? ", later lesson" : ""})</span>` : `${esc(w.characters)} (${w.level})`);
+        const missing = !result.items.some((w) => w.id === subject.id) ? `<span class="cc-warn">⚠ ${esc(subject.characters)} not found</span>` : "";
+        // Always a warning, never an error (decided 2026-12-24).
+        const box = (f) => el("cc-body").querySelector(`[data-i="${i}"] [data-f="${f}"]`);
+        const laterMarks = isColl ? flagged.map((w) => ({ ...untaughtMessage(w), spans: w.spans }))
+          : result.items.filter((w) => w.level > subject.level).map((w) => ({ kind: "warn", title: `${w.characters} is taught later: level ${w.level}`, detail: "Use it only when needed, and place sentences like this last.", spans: w.spans }));
+        const tildes = (text) => [...text.matchAll(/[~\uFF5E]/g)].map((m) => [m.index, m.index + 1]);
+        const wave = (text) => ({ kind: "warn", title: "Wrong wavy tilde (～ or ~)", detail: "In Japanese, WaniKani uses the wave dash 〜.", spans: tildes(text) });
+        if (box("ja")?.value === ja) {
+          addFlags(box("ja"), ja, [...laterMarks, ...result.style.filter((x) => x.field === "ja"), wave(ja)]);
+          addFlags(box("en"), en, result.style.filter((x) => x.field === "en"));
+          if (isColl) addFlags(box("pattern"), r.pattern || "", [wave(r.pattern || "")]);
+        }
+        const later = !isColl && result.items.some((w) => w.level > subject.level)
+          ? `<div class="cc-warn">⚠ Uses words taught after level ${subject.level}. Use them only when needed, and place sentences like this last.</div>`
+          : flagged.length
+            ? `<div class="cc-warn">⚠ Not taught before this item: ${flagged.map((w) => esc(w.characters) + (w.reason === "not_on_wk" ? " (not on WK)" : "")).join(", ")}</div>` : "";
+        const tilde = /[~\uFF5E]/.test(r.ja + (r.pattern || "")) ? `<div class="cc-warn">⚠ Wrong wavy tilde (～ or ~). In Japanese, WaniKani uses the wave dash 〜.</div>` : "";
+        if (!isColl) { keepItems(r, ja, result); if (el(`cc-items${i}`)) el(`cc-items${i}`).innerHTML = itemsHtml(r); }
+        // Sentences list their words in the right column, collocations here.
+        const line = [isColl ? words.join(" · ") || "No WaniKani items found" : "", missing, notOnWk ? `<span class="cc-note">not on WK: ${esc(notOnWk)}</span>` : ""];
+        out.innerHTML = line.filter(Boolean).join(" · ") + later + tilde +
+          result.style.map((s) => `<div class="cc-${s.kind}">${s.kind === "warn" ? "⚠" : "ℹ"} ${esc(s.title)}. ${esc(s.detail)}</div>`).join("");
+        if (!out.querySelector(".cc-warn")) out.insertAdjacentHTML("afterbegin", `<div class="cc-ok">✅ No warnings</div>`);
+        if (tilde || result.style.some((s) => s.fix)) fixable = true;
       } catch (error) { out.textContent = error.message; }
     }
-    if (el("cc-msg")) el("cc-msg").textContent = "Checked.";
+    if (!el("cc-msg")) return;
+    el("cc-msg").innerHTML = checkedMessage() + (fixable ? ` <button type="button" id="cc-fix">Fix quotes and tildes</button>` : "");
+    if (fixable) el("cc-fix").onclick = () => {
+      rows.forEach((r) => {
+        r.ja = waveDash(straight(r.ja || "")).replace(/~/g, "\u301C");
+        r.en = straight(r.en || "");
+        if (isColl) r.pattern = straight(r.pattern || "").replace(/~/g, "\u301C");
+      });
+      render();
+    };
   }
 
   async function copyRows(rows, isColl) {
-    const head = isColl ? ["Pattern of use", "Collocation", "English"] : ["", "Japanese", "English"];
-    const cells = rows.map((r, i) => isColl ? [r.pattern, r.ja, r.en] : [`Sentences #${i + 1}`, r.ja, r.en]);
-    const html = `<table><tr>${head.map((h) => `<th>${esc(h)}</th>`).join("")}</tr>` +
-      cells.map((c) => `<tr>${c.map((x) => `<td>${esc(x)}</td>`).join("")}</tr>`).join("") + `</table>`;
-    const text = [head, ...cells].map((c) => c.join("\t")).join("\n");
+    const head = isColl ? ["Pattern of use", "Collocation", "English"] : ["", "Japanese", "English", "Vocab and kanji"];
+    const build = async () => {
+      // A sentence edited after the last check: get its words again first.
+      if (!isColl) await Promise.all(rows.filter((r) => r.ja.trim() && r.itemsFor !== r.ja).map(async (r) => {
+        const ja = r.ja;
+        keepItems(r, ja, await api("/api/check-text", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: ja }) }));
+      }));
+      return rows.map((r, i) => isColl ? [r.pattern, r.ja, r.en] : [`Sentences #${i + 1}`, r.ja, r.en, r.ja.trim() ? r.items : ""]);
+    };
+    const cells = build();
+    const cell = (x) => esc(x).replace(/\n/g, "<br>");
+    const quoted = (x) => /[\n\t"]/.test(x || "") ? `"${x.replace(/"/g, '""')}"` : x;
+    const html = cells.then((all) => new Blob([`<table><tr>${head.map((h) => `<th>${esc(h)}</th>`).join("")}</tr>` +
+      all.map((c) => `<tr>${c.map((x) => `<td>${cell(x)}</td>`).join("")}</tr>`).join("") + `</table>`], { type: "text/html" }));
+    const text = cells.then((all) => new Blob([[head, ...all].map((c) => c.map(quoted).join("\t")).join("\n")], { type: "text/plain" }));
+    text.catch(() => {});
     try {
-      await navigator.clipboard.write([new ClipboardItem({
-        "text/html": new Blob([html], { type: "text/html" }),
-        "text/plain": new Blob([text], { type: "text/plain" }),
-      })]);
+      // The clipboard waits for the words, so the click still counts.
+      await navigator.clipboard.write([new ClipboardItem({ "text/html": html, "text/plain": text })]);
       el("cc-msg").textContent = "Copied as a table. Paste into Notion.";
     } catch (error) { el("cc-msg").textContent = "Copy failed: " + error.message; }
   }
@@ -497,17 +811,17 @@
   function renderCollocations(body) { renderDrafts(body, "collocations"); }
 
   function renderFree(body) {
-    body.innerHTML = `<p class="cc-sub">Paste any Japanese text, like the old Sentence checker. ${subject ? `Words taught after level ${subject.level} (${esc(subject.characters)}) are marked.` : ""}</p>
-      <textarea id="cc-free" class="cc-editor" rows="8">${esc(freeText)}</textarea>
-      <div class="cc-actions"><button type="button" id="cc-free-check">Check</button></div><div id="cc-free-results"></div>`;
+    body.innerHTML = `<div class="cc-card"><div class="cc-section"><span class="cc-heading">Free text</span></div><div class="cc-card-body"><p class="cc-sub">Paste any Japanese text, like the old Sentence checker. ${subject ? `Words taught after level ${subject.level} (${esc(subject.characters)}) are marked.` : ""}</p>
+      <textarea id="cc-free" class="cc-editor" rows="8">${esc(freeText)}</textarea></div>
+      <div class="cc-actions"><button type="button" id="cc-free-check" class="cc-primary">Check</button></div></div><div id="cc-free-results"></div>`;
     el("cc-free").oninput = (e) => freeText = e.target.value;
     el("cc-free-check").onclick = async () => {
       el("cc-free-results").innerHTML = `<p class="cc-sub">Checking…</p>`;
       try {
         const result = await api("/api/check-text", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: freeText, log: true }) });
         const detected = esc(result.detected_items || "No items detected").replace(/\(([0-9]+)\)/g, (m, level) => subject && Number(level) > subject.level ? `<span class="cc-later">(${level}) ⚠</span>` : m);
-        el("cc-free-results").innerHTML = `<div class="cc-label">Detected items</div><div class="cc-sentence" style="white-space: pre-line;">${detected}</div>` +
-          (result.not_on_wk ? `<div class="cc-label">Not on WK</div><div class="cc-sentence" style="white-space: pre-line;">${esc(result.not_on_wk)}</div>` : "") +
+        el("cc-free-results").innerHTML = `<div class="cc-label">Detected items</div><div class="cc-results cc-plain">${detected}</div>` +
+          (result.not_on_wk ? `<div class="cc-label">Not on WK</div><div class="cc-results cc-plain">${esc(result.not_on_wk)}</div>` : "") +
           `<div class="cc-actions"><button type="button" id="cc-free-copy">Copy for Notion cell</button></div>`;
         el("cc-free-copy").onclick = () => navigator.clipboard.writeText(result.detected_items || "");
       } catch (error) { el("cc-free-results").textContent = error.message; }
@@ -557,6 +871,7 @@
     if (!t || !pickerChip) return;
     const editor = pickerChip.closest("[contenteditable]");
     historyOf(editor);
+    clearFlags(editor);
     if (t === "remove") unwrapChip(pickerChip); else setTag(pickerChip, t);
     hidePicker();
     remember(editor);
@@ -583,6 +898,7 @@
     const chip = chipOf(range.startContainer) || chipOf(range.endContainer);
     const editor = target.closest("[contenteditable]");
     remember(editor);
+    clearFlags(editor);
     if (chip) { hidePicker(); unwrapChip(chip); remember(editor); return; }
     const text = range.toString();
     if (!text.trim()) return;
@@ -657,6 +973,7 @@
     if (target < 0 || target >= h.steps.length) return;
     const caret = direction < 0 ? h.steps[h.index].caret ?? h.steps[target].caret : h.steps[target].caret;
     h.index = target;
+    clearFlags(editor);
     editor.innerHTML = h.steps[target].html;
     hidePicker();
     placeCaret(editor, caret);
@@ -680,13 +997,19 @@
   });
 
 
-  // --- Straight quotes ------------------------------------------------------
+  // --- Straight quotes and the wave dash ------------------------------------
   // WaniKani uses straight quotes, so ‘ ’ “ ” (from typing or pasting) become ' and ".
-  const CURLY = /[\u2018\u2019\u201C\u201D]/;
-  const straight = (text) => text.replace(/[‘’]/g, "'").replace(/[“”]/g, '"');
+  // It also uses the wave dash 〜 (U+301C), so ～ (U+FF5E, typed on Windows) becomes 〜.
+  const CURLY = /[\u2018\u2019\u201C\u201D\uFF5E]/;
+  const straight = (text) => text.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\uFF5E/g, "\u301C");
+  // A plain ~ next to Japanese also becomes 〜 (only with the Fix button).
+  const waveDash = (markup) => markup
+    .replace(/([\u3005\u3040-\u30ff\u3400-\u9fff](?:<[^>]+>)*)~/g, "$1\u301C")
+    .replace(/~(?=(?:<[^>]+>)*[\u3005\u3040-\u30ff\u3400-\u9fff])/g, "\u301C");
 
   el("cc-body").addEventListener("input", (e) => {
     const target = e.target;
+    clearFlags(target.closest?.("[contenteditable]") || target);
     if (target.nodeName === "INPUT" || target.nodeName === "TEXTAREA") {
       if (!CURLY.test(target.value)) return;
       const { selectionStart: a, selectionEnd: b } = target;

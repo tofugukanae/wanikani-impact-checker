@@ -6,41 +6,60 @@
   <title>Level Movement Checker</title>
   <style>
     :root {
-      color: #111;
-      font-family: Arial, Helvetica, sans-serif;
+      --ink: #1c1c21;
+      --muted: #6c6c78;
+      --line: #e6e6ea;
+      --line-strong: #d3d3da;
+      --page: #f7f7f8;
+      --radius: 10px;
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", "Noto Sans JP", sans-serif;
       font-size: 14px;
-      line-height: 1.45;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
     }
 
     body {
       margin: 0;
-      background: #fff;
+      background: var(--page);
     }
 
     .app-tabs {
       display: flex;
-      justify-content: center;
-      border-bottom: 1px solid #d9d9d9;
-      margin-bottom: 26px;
+      align-items: center;
+      gap: 24px;
+      padding: 0 28px;
+      background: #fff;
+      border-bottom: 1px solid var(--line);
+      margin-bottom: 28px;
     }
 
     .app-tabs a {
-      min-width: 360px;
-      padding: 14px 18px 13px;
-      background: #d9d9d9;
-      color: #111;
-      font-size: 22px;
-      font-weight: 700;
-      text-align: center;
+      padding: 15px 0 13px;
+      border-bottom: 2px solid transparent;
+      color: var(--muted);
+      font-weight: 500;
       text-decoration: none;
-      border: 1px solid transparent;
-      border-bottom: 0;
+    }
+
+    .app-tabs a:hover {
+      color: var(--ink);
     }
 
     .app-tabs a.active {
-      background: #fff;
-      border-color: #777;
-      border-bottom: 4px solid #111;
+      color: var(--ink);
+      border-bottom-color: var(--ink);
+    }
+
+    .app-tabs form {
+      margin: 0 0 0 auto;
+    }
+
+    .app-tabs form button {
+      min-width: 0;
+      background: none;
+      border-color: transparent;
+      color: var(--muted);
     }
 
     .checker-section[hidden] {
@@ -82,15 +101,33 @@
 
     button,
     input[type="file"]::file-selector-button {
-      min-width: 104px;
-      padding: 7px 14px;
+      min-width: 88px;
+      padding: 8px 14px;
       background: #fff;
-      border: 1px solid #999;
-      border-radius: 4px;
-      color: #111;
-      font-size: 12px;
-      font-weight: 700;
+      border: 1px solid var(--line-strong);
+      border-radius: 8px;
+      color: var(--ink);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      line-height: 1.3;
       cursor: pointer;
+      transition: background-color .12s, border-color .12s;
+    }
+
+    button:hover:not(:disabled) {
+      background: #f2f2f4;
+    }
+
+    button:focus-visible,
+    a:focus-visible {
+      outline: 2px solid var(--ink);
+      outline-offset: 2px;
+    }
+
+    button:disabled {
+      opacity: .35;
+      cursor: default;
     }
 
     input[type="file"] {
@@ -269,7 +306,7 @@
     .mc { max-width: 1180px; margin: 0 auto; }
     .mc h1 { margin-bottom: 4px; }
     .mc-lead { text-align: center; color: #666; margin: 0 0 18px; }
-    .mc-card { max-width: 860px; margin: 0 auto 26px; border: 1px solid #ddd; border-radius: 10px; padding: 6px 18px 16px; }
+    .mc-card { max-width: 860px; margin: 0 auto 26px; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 6px 18px 16px; }
     .mc-step { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 15px; margin: 14px 0 8px; }
     .mc-num { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; background: #111; color: #fff; font-size: 12px; }
     .mc-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0; }
@@ -321,6 +358,9 @@
       data-tab-target="movement-checker-section">Level Movement Checker</a>
     <a class="{% if active_tab == 'sentence' %}active{% endif %}" href="#sentence-checker-section"
       data-tab-target="sentence-checker-section">Content Checker</a>
+    <form action="/logout" method="post">
+      <button type="submit">Log out</button>
+    </form>
   </nav>
 
   <main>
@@ -520,11 +560,6 @@
       {% include "content_tab.html" %}
     </section>
 
-    <hr />
-
-    <form action="/logout" method="post">
-      <button type="submit">Log out</button>
-    </form>
   </main>
   <script>
     function showCheckerSection(sectionId, updateHash) {
