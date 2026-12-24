@@ -325,7 +325,8 @@ def _kana_after_keyword_rows(text, marks):
         if re.search(r"[(（][^()（）]*[\u3040-\u30ff][^()（）]*[)）]", after):
             waiting = []
     if waiting:
-        rows.append(_row("warn", f"No reading in brackets after the keyword: {_list(m.text for m in waiting)}", "For example: car (か).", waiting))
+        rows.append(_row("note", f"No reading in brackets after the keyword: {_list(m.text for m in waiting)}",
+                         "An English keyword is usually followed by the reading. For example: car (か).", waiting))
     return rows
 
 

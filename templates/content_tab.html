@@ -87,6 +87,7 @@
   #cc-msg { margin-right: auto; }
   #cc-msg button { min-width: 0; margin-left: 8px; }
   .cc-result-head { margin: 0 0 4px; }
+  #cc-results:not(:empty) + #cc-ai:not(:empty) { margin-top: 32px; }
   .cc-plain { padding: 12px 16px; white-space: pre-line; }
   .cc-res { display: flex; gap: 12px; padding: 11px 16px; border-bottom: 1px solid #f0f0f2; }
   .cc-res:last-child { border-bottom: none; }
@@ -1040,6 +1041,35 @@
     if (chip) showPicker(chip); else hidePicker();
   });
 
+
+  // When all the text in a code is deleted, the browser removes the code. If you then type,
+  // it only copies the colors (<font>, <span style>), so the word LOOKS highlighted but has no
+  // tag. This turns such a copy into a real code again.
+  const CHIP_RGB = { "0, 124, 215": "radical", "197, 0, 93": "kanji", "102, 35, 197": "vocabulary", "135, 131, 120": "reading" };
+  function repairChips(editor) {
+    const copies = [...editor.querySelectorAll("font, span[style]:not([data-tag])")].filter((n) => !n.parentElement.closest("font, span[style]:not([data-tag])"));
+    if (!copies.length) return;
+    const caret = caretOffset(editor);
+    for (const copy of copies) {
+      const styles = [copy, ...copy.querySelectorAll("[style]")].map((n) => n.style.backgroundColor).join(" ");
+      const tag = CHIP_RGB[Object.keys(CHIP_RGB).find((rgb) => styles.includes(rgb))];
+      if (!tag || chipOf(copy)) { copy.replaceWith(...copy.childNodes); continue; }
+      const chip = document.createElement("span");
+      setTag(chip, tag);
+      chip.textContent = copy.textContent;
+      copy.replaceWith(chip);
+    }
+    placeCaret(editor, caret);
+  }
+  // Not while a Japanese word is being typed (IME): that would break the conversion.
+  el("cc-body").addEventListener("input", (e) => {
+    const editor = e.target.closest?.("[contenteditable]");
+    if (editor && !e.isComposing) repairChips(editor);
+  });
+  el("cc-body").addEventListener("compositionend", (e) => {
+    const editor = e.target.closest?.("[contenteditable]");
+    if (editor) setTimeout(() => repairChips(editor));
+  });
 
   // --- Undo / redo (⌘Z, ⌘⇧Z) for the color editors -------------------------
   // The browser's own undo doesn't know about ⌘E and color changes, so the
