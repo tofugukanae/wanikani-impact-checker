@@ -10,5 +10,8 @@
 !mnemonic_rules.py
 !style_rules.py
 !context_rules.py
+!sound_keywords.py
+!guidelines.py
+!ai_check.py
 !notion_plan.py
 !notion_ticket.py

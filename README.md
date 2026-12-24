@@ -37,6 +37,16 @@ Two tools for WaniKani editors:
     are checked too (context_rules.py): simple form and order of the sentences,
     visible meanings in the translation, "/", commas, numbers, dates, "to …"…
     To try them on all items: `./venv/bin/python tools/context_rules_report.py`.
+  - Sound keywords (needs `NOTION_TOKEN`): Check on a reading mnemonic also
+    compares the highlighted keywords with the WK Sound Keywords and WK Reading
+    Sounds databases (sound_keywords.py, read again every hour): is it the usual
+    keyword for this sound? Mostly ℹ, because another keyword can be fine. A
+    gray list shows each keyword with its note, to compare the sense.
+    To try it on all items: `./venv/bin/python tools/sound_keywords_report.py`.
+  - "🤖 AI check" (needs `ANTHROPIC_API_KEY` and `NOTION_TOKEN`): looks at what
+    rules can't judge, such as tone, clear stories and natural translations
+    (ai_check.py). It only suggests. It runs only when the button is pressed,
+    because each check costs money.
   - Free text: the old Sentence checker. Paste Japanese text and see which
     WaniKani items it uses, and which words are not on WaniKani. It uses
     Sudachi to split words.
@@ -48,6 +58,20 @@ Two tools for WaniKani editors:
     highlighted meanings in mnemonics must be visible meanings in that list
     (allowed meanings can be mentioned, not highlighted), and the primary
     meaning must be highlighted. Read only (notion_ticket.py).
+
+## When a guideline changes
+
+- The AI check reads the guideline pages in Notion itself (guidelines.py), so a
+  change reaches it within an hour.
+- The rule checks are code (mnemonic_rules.py, style_rules.py, context_rules.py),
+  so somebody has to change them. This lists the pages edited since the rules
+  were last compared with them (it needs `NOTION_TOKEN`):
+
+```bash
+./venv/bin/python tools/guideline_changes.py
+```
+
+After updating the rules, change the date in `RULES_FROM` in guidelines.py.
 
 ## WaniKani data
 
@@ -171,6 +195,9 @@ npx wrangler secret put CHECKER_SECRET
 ```
 
 (`CHECKER_SECRET` is the same one the Content Ticket Helper uses.)
+
+Optional: `NOTION_TOKEN` (tickets, plans, sound keywords, guidelines) and
+`ANTHROPIC_API_KEY` (the AI check). Without them, those parts are hidden or skipped.
 
 Deploying builds the Docker image, so it needs Docker. We deploy from
 GitHub Actions instead (see below), so you don't need Docker on your computer.

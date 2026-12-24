@@ -13,7 +13,7 @@ COPY requirements.txt .
 RUN pip install -r requirements.txt
 
 # The app itself.
-COPY main.py sentence_check.py wk_data.py word_log.py content_checker.py mnemonic_rules.py style_rules.py context_rules.py notion_plan.py notion_ticket.py ./
+COPY main.py sentence_check.py wk_data.py word_log.py content_checker.py mnemonic_rules.py style_rules.py context_rules.py sound_keywords.py guidelines.py ai_check.py notion_plan.py notion_ticket.py ./
 COPY templates ./templates
 
 # Run as a normal user, not root.

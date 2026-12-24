@@ -24,6 +24,7 @@
 
   // Not secret. The secrets (APP_PASSWORD, SECRET_KEY, CHECKER_SECRET) are set with
   // `npx wrangler secret put <NAME>`, never written here.
+  // Optional secrets: NOTION_TOKEN, ANTHROPIC_API_KEY.
   "vars": {
     "WK_DATA_URL": "https://wk-content-ticket-helper.wk-content-ticket-helper.workers.dev/checker/subjects-file",
     "CHECKER_WORDS_URL": "https://wk-content-ticket-helper.wk-content-ticket-helper.workers.dev/checker/words"

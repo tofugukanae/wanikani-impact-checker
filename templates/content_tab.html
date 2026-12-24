@@ -109,6 +109,8 @@
   .cc-items { flex: none; width: 170px; box-sizing: border-box; border-left: 1px solid var(--line); padding-left: 20px; line-height: 1.65; white-space: pre-line; }
   .cc-items b { font-size: 12.5px; font-weight: 500; color: var(--muted); }
   @media (max-width: 700px) { .cc-cols { flex-direction: column; gap: 6px; } .cc-items { width: 100%; border-left: none; padding: 0; } }
+  .cc-keywords { margin: 8px 2px 0; font-size: 13px; line-height: 1.6; color: var(--muted); }
+  .cc-keywords b { font-weight: 600; }
   .cc-later { background: #fdf1d8; border-radius: 4px; padding: 1px 5px; }
   .cc-label .cc-later { font-weight: 400; }
 
@@ -394,8 +396,9 @@
       fields.map((f) => `<div class="cc-label">${esc(f.label)}${filledFrom[f.key] ? ` <span class="cc-later">from ticket ${esc(filledFrom[f.key])}</span>` : ""}</div>` + fillRow(f.key) + (view === "tags"
         ? `<div class="cc-wrap"><textarea class="cc-editor" data-key="${f.key}" rows="3">${esc(texts[f.key])}</textarea></div>`
         : `<div class="cc-editor" contenteditable="true" data-key="${f.key}">${markupToHtml(texts[f.key])}</div>`)).join("") +
-      `</div><div class="cc-actions"><span id="cc-msg" class="cc-sub"></span><button type="button" id="cc-reset" class="cc-quiet">Reset to current</button><button type="button" id="cc-copy">Copy for Notion</button><button type="button" id="cc-check" class="cc-primary">Check</button></div></div>
-       <div id="cc-results"></div>`;
+      `</div><div class="cc-actions"><span id="cc-msg" class="cc-sub"></span><button type="button" id="cc-reset" class="cc-quiet">Reset to current</button><button type="button" id="cc-copy">Copy for Notion</button>${subject.ai ? `<button type="button" id="cc-ai-check">🤖&nbsp;AI check</button>` : ""}<button type="button" id="cc-check" class="cc-primary">Check</button></div></div>
+       <div id="cc-results"></div><div id="cc-ai"></div>`;
+    prepareAi(() => { saveEditors(); return fields.map((f) => ({ target: f.key, label: f.label, text: texts[f.key] || "" })); });
     body.querySelectorAll(".cc-view button").forEach((b) => {
       b.classList.toggle("on", b.dataset.view === view);
       b.onclick = () => { saveEditors(); view = b.dataset.view; render(); };
@@ -567,7 +570,7 @@
     })));
     if (!under.length) { tip.hidden = true; return; }
     under.sort((a, b) => (a.kind === "warn" ? 0 : 1) - (b.kind === "warn" ? 0 : 1));
-    tip.innerHTML = under.map((f) => `<div>${f.kind === "warn" ? "⚠" : "ℹ"} ${esc(f.title)}${f.detail ? `<small>${esc(f.detail)}</small>` : ""}</div>`).join("");
+    tip.innerHTML = under.map((f) => `<div>${f.ai ? "" : f.kind === "warn" ? "⚠ " : "ℹ "}${esc(f.title)}${f.detail ? `<small>${esc(f.detail)}</small>` : ""}</div>`).join("");
     tip.hidden = false;
     const size = tip.getBoundingClientRect();
     tip.style.left = `${Math.max(8, Math.min(box.left, innerWidth - size.width - 8))}px`;
@@ -605,12 +608,13 @@
       }
       // One ✅ per text, when it has no warnings. The ℹ notes are still listed.
       if (text.trim() && !rows.some(([kind]) => kind === "warn")) rows.unshift(["ok", "No warnings", ""]);
-      groups.push([f.label, rows]);
+      groups.push([f.label, rows, checked.keywords || []]);
     }
     el("cc-results").innerHTML = `<div class="cc-heading cc-result-head">Check results <span class="cc-hint" tabindex="0" role="button" aria-label="Help" data-tip="Meanings are checked against ${esc(source)}. ⚠ = please look, ℹ = good to know (often fine).">i</span></div>` +
-      groups.filter(([, rows]) => rows.length).map(([label, rows]) => `<div class="cc-label">${esc(label)}</div>` + resultsBox(rows)).join("") +
+      groups.filter(([, rows]) => rows.length).map(([label, rows, keywords]) => `<div class="cc-label">${esc(label)}</div>` + resultsBox(rows) + keywordsHtml(keywords)).join("") +
       (fixable ? `<div class="cc-actions"><button type="button" id="cc-fix">Fix quotes and tildes</button></div>` : "");
     for (const [key, text, list] of marks) addFlags(document.querySelector(`#cc-body .cc-editor[data-key="${key}"]`), text, list);
+    drawAiFlags();
     if (fixable) el("cc-fix").onclick = () => {
       saveEditors();
       fields.forEach((f) => texts[f.key] = waveDash(straight(texts[f.key] || "")));
@@ -658,6 +662,84 @@
     return rows;
   }
 
+  // The keywords in a reading mnemonic, so editors can compare the sense ("key" = a house key).
+  function keywordsHtml(keywords) {
+    if (!keywords.length) return "";
+    return `<div class="cc-keywords"><b>Sound keywords</b>` + keywords.map((k) =>
+      `<div>${esc(k.name)} (${esc(k.sound)})${k.items ? ` · ${k.items} item${k.items === 1 ? "" : "s"}` : ""}${k.meaning ? ` · ${esc(k.meaning)}` : ""}</div>`).join("") + `</div>`;
+  }
+
+  // --- The AI check: only when an editor presses the button ------------------
+  // aiResult is kept for its subject and content type, so Check doesn't throw it away.
+
+  let aiResult = null;
+  let aiRunning = null;
+
+  function aiKey() { return `${subject.id} ${el("cc-type").value}`; }
+
+  function prepareAi(textsNow) {
+    if (!el("cc-ai-check")) return;
+    el("cc-ai-check").onclick = () => runAi(textsNow());
+    showAi();
+    setTimeout(drawAiFlags); // after the editors are filled
+  }
+
+  async function runAi(list) {
+    const key = aiKey(), type = el("cc-type").value;
+    if (aiRunning) return;
+    aiRunning = key;
+    aiResult = null;
+    showAi();
+    try {
+      const { findings } = await api("/api/ai-check", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
+        id: subject.id, kind: type, texts: Object.fromEntries(list.map((x) => [x.target, x.text])), meanings: chosenMeanings(), story: texts.meaning_mnemonic }) });
+      aiResult = { key, findings: findings.map((f) => ({ ...f, ...list.find((x) => x.target === f.target) })) };
+    } catch (error) {
+      aiResult = { key, error: error.message === "Failed to fetch" ? "The checker can't be reached. Reload the page and try again." : error.message };
+    }
+    aiRunning = null;
+    showAi();
+    drawAiFlags();
+  }
+
+  function showAi() {
+    const box = el("cc-ai");
+    if (!box || !subject) return;
+    const button = el("cc-ai-check");
+    if (button) button.disabled = !!aiRunning;
+    if (aiRunning === aiKey()) {
+      box.innerHTML = `<div class="cc-loading"><span class="cc-spinner"></span><div><b>The AI is reading the text...</b><div class="cc-sub">This can take a minute. You can keep editing.</div></div></div>`;
+      return;
+    }
+    if (!aiResult || aiResult.key !== aiKey()) { box.innerHTML = ""; return; }
+    const head = `<div class="cc-heading cc-result-head">AI suggestions <span class="cc-hint" tabindex="0" role="button" aria-label="Help" data-tip="The AI compares the text with the guidelines in Notion. It can be wrong, so you decide. Nothing is changed.">i</span></div>`;
+    if (aiResult.error) { box.innerHTML = head + `<div class="cc-results"><div class="cc-res"><span class="cc-ic cc-warn">⚠</span><div>${esc(aiResult.error)}</div></div></div>`; return; }
+    box.innerHTML = head + `<div class="cc-results">` + (aiResult.findings.length ? aiResult.findings.map((f) =>
+      `<div class="cc-res"><span class="cc-ic">🤖</span><div><div class="cc-sub">${esc(f.label)}</div><div>${f.quote ? `“${esc(plainText(f.quote))}”: ` : ""}${esc(f.problem)}</div>${f.suggestion ? `<div class="cc-sub">Suggestion: ${esc(plainText(f.suggestion))}</div>` : ""}</div></div>`).join("")
+      : `<div class="cc-res"><span class="cc-ic cc-ok">✅</span><div>The AI has no suggestions</div></div>`) + `</div>`;
+  }
+
+  // Underlines the parts the AI wrote about, if the text is still the same.
+  function drawAiFlags() {
+    if (!aiResult || !aiResult.findings || !subject || aiResult.key !== aiKey()) return;
+    flags = flags.filter((f) => !f.ai);
+    for (const f of aiResult.findings.filter((x) => x.quote)) {
+      const row = f.target.match(/^row (\d+) (\w+)$/);
+      // The row can have moved since the check: first the same place, then the same text.
+      const cells = row ? [...document.querySelectorAll(`#cc-body [data-f="${row[2]}"]`)] : [];
+      const field = row ? [cells[row[1] - 1], ...cells].find((x) => x && x.value === f.text)
+        : document.querySelector(`#cc-body .cc-editor[data-key="${f.target}"]`);
+      if (!field) continue;
+      const now = row || field.nodeName === "TEXTAREA" ? field.value : nodeToMarkup(field);
+      const at = now.indexOf(f.quote);
+      if (now !== f.text || at < 0) continue;
+      const before = flags.length;
+      addFlags(field, now, [{ kind: "note", title: `🤖 ${f.problem}`, detail: f.suggestion ? `Suggestion: ${plainText(f.suggestion)}` : "", spans: [[at, at + f.quote.length]] }]);
+      flags.slice(before).forEach((x) => x.ai = true);
+    }
+    drawFlags();
+  }
+
   function resultsBox(rows) {
     const icon = { ok: "✅", warn: "⚠", note: "ℹ" };
     return `<div class="cc-results">` + rows.map(([kind, title, detail]) =>
@@ -694,7 +776,9 @@
           <div id="cc-s${i}" class="cc-sub" style="margin-top: 4px;"></div></div>
           ${isColl ? "" : `<div id="cc-items${i}" class="cc-items" lang="ja">${itemsHtml(r)}</div>`}</div></div>`;
       }).join("") +
-      `<div class="cc-add"><button type="button" id="cc-add" class="cc-quiet">+ Add ${isColl ? "collocation" : "sentence"}</button></div><div class="cc-actions"><span id="cc-msg" class="cc-sub"></span>${ticketRows(kind) ? `<button type="button" id="cc-fill">Fill from ticket: ${esc(ticketPart[kind + "_from"] || "")} (${ticketRows(kind).length})</button>` : ""}<button type="button" id="cc-reset" class="cc-quiet">Reset to current</button><button type="button" id="cc-copy">Copy for Notion</button><button type="button" id="cc-check" class="cc-primary">Check</button></div></div>`;
+      `<div class="cc-add"><button type="button" id="cc-add" class="cc-quiet">+ Add ${isColl ? "collocation" : "sentence"}</button></div><div class="cc-actions"><span id="cc-msg" class="cc-sub"></span>${ticketRows(kind) ? `<button type="button" id="cc-fill">Fill from ticket: ${esc(ticketPart[kind + "_from"] || "")} (${ticketRows(kind).length})</button>` : ""}<button type="button" id="cc-reset" class="cc-quiet">Reset to current</button><button type="button" id="cc-copy">Copy for Notion</button>${subject.ai ? `<button type="button" id="cc-ai-check">🤖&nbsp;AI check</button>` : ""}<button type="button" id="cc-check" class="cc-primary">Check</button></div></div><div id="cc-ai"></div>`;
+    prepareAi(() => rows.flatMap((r, i) => r.ja.trim() ? [...(isColl ? ["pattern"] : []), "ja", "en"].map((f) => ({
+      target: `row ${i + 1} ${f}`, label: `${isColl ? "Collocation" : "Sentence"} #${i + 1}`, text: r[f] || "" })) : []));
     // Long texts wrap, and the box grows with them. A text is always one line.
     body.querySelectorAll("textarea.cc-in").forEach((input) => {
       grow(input);
@@ -802,6 +886,7 @@
         if (tilde || result.style.some((s) => s.fix)) fixable = true;
       } catch (error) { out.textContent = error.message; }
     }
+    drawAiFlags();
     if (!el("cc-msg")) return;
     el("cc-msg").innerHTML = (guidelineError ? `<span class="cc-warn">⚠ The guideline rules couldn't be checked: ${esc(guidelineError)}</span>` : checkedMessage()) + (fixable ? ` <button type="button" id="cc-fix">Fix quotes and tildes</button>` : "");
     if (fixable) el("cc-fix").onclick = () => {

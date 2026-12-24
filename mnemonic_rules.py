@@ -288,6 +288,11 @@ def _reading_rows(record, text, marks, meanings, readings):
     quoted = [m for m in keywords if re.match(r"[\"'“‘]", m.text) or re.search(r"[\"”]$", m.text)]
     if quoted:
         rows.append(_row("warn", f"Quotation marks inside the highlight: {_list(m.text for m in quoted)}", "Put them outside the highlight.", quoted))
+    # "two Ra"s (つら) is one keyword. "cool beans" (くび) needs two highlights: the "l" isn't part of the sound.
+    split = [m for a, b in zip(keywords, keywords[1:]) for m in (a, b) if re.fullmatch(r"[\s,、]+", re.sub(r"</?ja>", "", text[a.end:b.start]))]
+    if split:
+        rows.append(_row("note", f"Highlights next to each other: {_list(m.text for m in split)}",
+                         "If this is one keyword of several words, use one highlight for all of it, with the spaces and commas.", split))
     opening = re.search(r"((?:here's|here’s|here is) (?:a|the) mnemonic[^\n.:!]*[.:!])[ \t]*\n?(?!\n)\S", text, re.I)
     if opening:
         rows.append(_row("note", "Add an empty line before the mnemonic", "After “here's a mnemonic to help you”.", spans=[opening.span(1)]))

@@ -14,6 +14,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 from sudachipy import dictionary, tokenizer as sudachi_tokenizer
 
+import ai_check
 import content_checker as content_tab
 import context_rules
 import mnemonic_rules
@@ -21,6 +22,7 @@ import notion_plan
 import notion_ticket
 from starlette.concurrency import run_in_threadpool
 import sentence_check
+import sound_keywords
 import style_rules
 import wk_data
 import word_log
@@ -37,6 +39,7 @@ def load_wanikani_data():
         print(wk_data.refresh(force=True), flush=True)
     except Exception as e:
         print(f"Could not load WaniKani data at start: {e}", flush=True)
+    sound_keywords.refresh_if_old()  # in the background
 
 app.add_middleware(
     SessionMiddleware,
@@ -2268,7 +2271,7 @@ async def api_subject(request: Request, subject_id: int):
     view = content_tab.subject_view(wk_data.store(), subject_id)
     if not view:
         return JSONResponse({"error": "Subject not found."}, status_code=404)
-    return view
+    return {**view, "ai": ai_check.is_configured()}
 
 
 @app.get("/api/ticket")
@@ -2372,7 +2375,54 @@ async def api_check_field(request: Request):
 
     meanings = items(body.get("meanings")) or items(record.payload["data"].get("meanings"))
     text = str(body.get("text") or "")[:20000]
-    return {"rows": mnemonic_rules.check_field(store, record, key, text, meanings, items(body.get("readings")))}
+    rows = mnemonic_rules.check_field(store, record, key, text, meanings, items(body.get("readings")))
+    keywords = []
+    if key == "reading_mnemonic" and sound_keywords.is_configured():
+        index = sound_keywords.index()
+        if index:
+            found = sound_keywords.check(text, index)
+            rows, keywords = rows + found["rows"], found["keywords"]
+        elif "<reading>" in text:
+            rows.append({"kind": "note", "title": "The sound keywords aren't checked yet",
+                         "detail": "The Sound Keywords database is still loading, or couldn't be read. Try again in a minute.", "spans": []})
+    return {"rows": rows, "keywords": keywords}
+
+
+@app.post("/api/ai-check")
+async def api_ai_check(request: Request):
+    """The AI check (ai_check.py), only when an editor presses the button.
+    Body: {"id", "kind", "texts": {target: text}, "meanings", "readings"}."""
+    if not is_logged_in(request):
+        return JSONResponse({"error": "Please log in again."}, status_code=401)
+    if not ai_check.is_configured():
+        return JSONResponse({"error": "The AI check isn't set up here."}, status_code=503)
+    body = await request.json()
+    store = wk_data.store()
+    record = store.get(body["id"]) if isinstance(body.get("id"), int) else None
+    if not record or body.get("kind") not in ai_check.PAGES or not isinstance(body.get("texts"), dict):
+        return JSONResponse({"error": "Subject not found."}, status_code=404)
+    data = record.payload["data"]
+    texts = {str(target)[:40]: str(text or "")[:20000] for target, text in list(body["texts"].items())[:120]}
+
+    def names(value):
+        return [f"{x.get('text')} ({x.get('kind')})" for x in value or [] if isinstance(x, dict) and x.get("text")]
+
+    item = {
+        "characters": record.characters, "type": record.subject_type, "level": record.level,
+        "meanings": names(body.get("meanings") or data.get("meanings")),
+        "readings": names(body.get("readings") or data.get("readings")),
+        "word_types": data.get("parts_of_speech") or [],
+        "components in order": [f"{c.characters or ''} {' / '.join(names(c.payload['data'].get('meanings')))}".strip()
+                                for c in (store.get(i) for i in data.get("components") or []) if c],
+    }
+    if body["kind"] == "reading":
+        item["sound keyword notes"] = [f"{k['name']} ({k['sound']}): {k['meaning']}"
+                                       for k in sound_keywords.check(texts.get("reading_mnemonic", ""))["keywords"] if k["items"]]
+        item["meaning mnemonic (only for the story)"] = str(body.get("story") or data.get("meaning_mnemonic") or "")[:5000]
+    try:
+        return {"findings": await run_in_threadpool(ai_check.check, body["kind"], item, texts)}
+    except ai_check.AiError as error:
+        return JSONResponse({"error": str(error)}, status_code=502)
 
 
 # For the server (Cloudflare Container): is the app up? No login needed.
