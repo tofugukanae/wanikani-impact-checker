@@ -58,6 +58,8 @@
   .cc-fact-label { flex: none; width: 118px; font-size: 13px; color: var(--muted); }
   .cc-fact-list { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
   .cc-fact-list b { font-weight: 650; }
+  .cc-compare { display: grid; grid-template-columns: 118px fit-content(38%) auto 1fr; gap: 6px 12px; align-items: baseline; padding: 3px 0; }
+  .cc-arrow { color: var(--muted); }
   .cc-comp { white-space: nowrap; margin-right: 8px; }
   .cc-comp b { font-size: 16px; font-weight: 400; margin-right: 2px; }
   .cc-sep { color: #c0c0c8; }
@@ -125,6 +127,10 @@
   .cc-picker button:hover { border-color: var(--line-strong); }
   .cc-ticket { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 12px; margin-top: 12px; }
   .cc-ticket button { min-width: 0; padding: 5px 11px; font-weight: 400; }
+  .cc-loading { display: flex; gap: 14px; align-items: center; margin-top: 12px; padding: 14px 18px; background: #fff; border: 1px solid var(--ink); border-radius: var(--radius); }
+  .cc-loading b { font-weight: 600; }
+  .cc-spinner { flex: none; width: 20px; height: 20px; box-sizing: border-box; border: 2.5px solid var(--line-strong); border-top-color: var(--ink); border-radius: 50%; animation: cc-spin .8s linear infinite; }
+  @keyframes cc-spin { to { transform: rotate(360deg); } }
   .cc-mline { display: flex; gap: 8px 14px; flex-wrap: wrap; align-items: center; border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; font-size: 13px; }
   .cc-fill { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0 0 8px; }
   .cc-fill button { min-width: 0; padding: 6px 11px; }
@@ -282,14 +288,24 @@
     const row = (label, html) => html ? `<div class="cc-fact"><span class="cc-fact-label">${label}</span><span class="cc-fact-list">${html}</span></div>` : "";
     const comps = s.components.map((c) =>
       `<span class="cc-comp"><b lang="ja">${esc(c.characters)}</b> <span class="chip chip-${c.type === "radical" ? "radical" : c.type === "kanji" ? "kanji" : "vocabulary"}">${esc(c.meaning.toLowerCase())}</span></span>`).join("");
-    const meanings = (kind) => s.meanings.filter((m) => m.kind === kind).map((m) => `<span>${esc(m.text)}</span>`).join('<span class="cc-sep">·</span>');
+    const meanings = (kind, list = s.meanings) => list.filter((m) => m.kind === kind).map((m) => `<span>${esc(m.text)}</span>`).join('<span class="cc-sep">·</span>');
+    // With a ticket: the current meanings → the ticket's visible meanings (the version chosen below).
+    const news = ticketPart && meaningVersion ? chosenMeanings() : null;
+    const meaningRow = (label, kind) => {
+      const show = (html) => html ? (kind === "primary" ? `<b>${html}</b>` : html) : `<span class="cc-sep">—</span>`;
+      const now = meanings(kind), next = news ? meanings(kind, news) : "";
+      if (!news) return row(label, now && show(now));
+      if (!now && !next) return "";
+      return `<span class="cc-fact-label">${label}</span><span class="cc-fact-list">${show(now)}</span><span class="cc-arrow" aria-label="changes to">→</span><span class="cc-fact-list">${show(next)}</span>`;
+    };
+    const meaningRows = meaningRow("Primary meaning", "primary") + meaningRow("Alt meanings", "alternative");
     const readings = s.readings.filter((r) => ["primary", "alternative"].includes(r.kind))
       .map((r) => `<span><span lang="ja">${esc(r.text)}</span>${r.type ? ` <span class="cc-sub">(${esc(r.type)})</span>` : ""}</span>`).join('<span class="cc-sep">·</span>');
     el("cc-info").innerHTML = `<div class="cc-info">
       <div class="cc-head"><span class="cc-char cc-char-${esc(s.type)}" lang="ja">${esc(s.characters || "(image)")}</span>
         <span class="cc-kind cc-char-${esc(s.type)}">${esc(s.type_label)} · Level ${s.level}</span>
         <a href="${esc(s.admin_url)}" target="_blank" class="cc-sub">WK Admin ↗</a></div>
-      ${row(s.type === "kanji" ? "Radicals" : "Components", comps)}${row("Primary meaning", `<b>${meanings("primary")}</b>`)}${row("Alt meanings", meanings("alternative"))}${row("Readings", readings)}${ticketMeaningsHtml()}</div>`;
+      ${row(s.type === "kanji" ? "Radicals" : "Components", comps)}${news ? `<div class="cc-compare">${meaningRows}</div>` : meaningRows}${row("Readings", readings)}${ticketMeaningsHtml()}</div>`;
     const select = el("cc-mver");
     if (select) select.onchange = () => { meaningVersion = select.value; renderInfo(); if (el("cc-results")) el("cc-results").innerHTML = ""; };
   }
@@ -298,13 +314,19 @@
 
   async function loadTicket() {
     const link = el("cc-ticket").value.trim();
-    if (!link) return;
-    el("cc-ticket-info").innerHTML = `<p class="cc-sub">Reading the ticket from Notion… Big tickets with many subjects can take up to a minute.</p>`;
+    const button = el("cc-ticket-load");
+    if (!link || button.disabled) return;
+    button.disabled = true;
+    button.textContent = "Loading...";
+    el("cc-ticket-info").innerHTML = `<div class="cc-loading" role="status"><span class="cc-spinner"></span>
+      <div><b>Loading the ticket from Notion...</b><div class="cc-sub">Big tickets with many subjects can take up to a minute.</div></div></div>`;
     try {
       ticket = await api(`/api/ticket?url=${encodeURIComponent(link)}`);
       renderTicket();
       if (ticket.subjects.length === 1) loadSubject(ticket.subjects[0].id);
     } catch (error) { ticket = null; el("cc-ticket-info").innerHTML = `<p class="cc-warn">${esc(error.message)}</p>`; }
+    button.disabled = false;
+    button.textContent = "Load ticket";
   }
 
   function renderTicket() {
@@ -333,13 +355,14 @@
       `<option value="${esc(v.version)}" ${v.version === meaningVersion ? "selected" : ""}>Ticket ${esc(versionLabel(v))}</option>`)).join("");
     const items = chosenMeanings();
     const byKind = (kind) => items.filter((m) => m.kind === kind).map((m) => esc(m.text)).join(", ");
-    const parts = ["primary", "alternative", "allowed", "warned", "blocked"].filter((k) => byKind(k)).map((k) =>
+    // The visible meanings are in the rows above (current → new).
+    const parts = ["allowed", "warned", "blocked"].filter((k) => byKind(k)).map((k) =>
       `${k[0].toUpperCase() + k.slice(1)}: ${byKind(k)}`);
     const readings = ticketPart.readings.length ? ticketPart.readings[ticketPart.readings.length - 1] : null;
     return `<div class="cc-mline"><span>Check against meanings
         <span class="cc-hint" tabindex="0" role="button" onclick="event.preventDefault(); this.focus();" aria-label="Help" data-tip="The Check button compares the highlighted meanings in the mnemonics and hints with this meaning list.">i</span>
         <select id="cc-mver">${options}</select></span>
-      <span class="cc-sub">${parts.join(" · ")}</span>
+      ${parts.length ? `<span class="cc-sub">${parts.join(" · ")}</span>` : ""}
       ${readings ? `<span class="cc-sub">Ticket readings (${esc(readings.version)}): ${readings.items.map((r) => esc(r.text) + (r.type ? ` (${esc(r.type)})` : "")).join(", ")}</span>` : ""}</div>`;
   }
 

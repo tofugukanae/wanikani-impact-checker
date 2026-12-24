@@ -16,7 +16,7 @@ Two tools for WaniKani editors:
     (a later level, later in the lesson order, or kanji words not on WaniKani;
     kana words are fine), and the rules from the Mnemonics and Style guidelines (mnemonic_rules.py):
     highlighted meanings, radical order, meaning before the reading keyword,
-    reading in brackets, highlights used twice, no highlights in
+    reading in brackets, highlights used twice, highlight types that do not belong in the text, no highlights in
     hints, straight quotes, the wave dash 〜 (not ～ or ~), links…
     The General Style Guidelines are checked too (style_rules.py), also in
     sentences, collocations and their translations: spelling list, a.m./p.m.,

@@ -3,7 +3,7 @@
 
 <head>
   <meta charset="UTF-8" />
-  <title>Level Movement Checker</title>
+  <title>WaniKani Content Checker</title>
   <style>
     :root {
       --ink: #1c1c21;
@@ -354,10 +354,10 @@
 
 <body>
   <nav class="app-tabs">
-    <a class="{% if active_tab != 'sentence' %}active{% endif %}" href="#movement-checker-section"
-      data-tab-target="movement-checker-section">Level Movement Checker</a>
     <a class="{% if active_tab == 'sentence' %}active{% endif %}" href="#sentence-checker-section"
       data-tab-target="sentence-checker-section">Content Checker</a>
+    <a class="{% if active_tab != 'sentence' %}active{% endif %}" href="#movement-checker-section"
+      data-tab-target="movement-checker-section">Level Movement Checker</a>
     <form action="/logout" method="post">
       <button type="submit">Log out</button>
     </form>

@@ -2011,7 +2011,8 @@ async def dashboard(request: Request):
     if not is_logged_in(request):
         return RedirectResponse(url="/", status_code=303)
 
-    return render_dashboard_response(request, "GET /dashboard")
+    # The Content Checker is the start page.
+    return render_dashboard_response(request, "GET /dashboard", active_tab="sentence")
 
 
 @app.get("/content-checker", response_class=HTMLResponse)
@@ -2148,7 +2149,7 @@ async def clear_results(request: Request):
 
     clear_session_analysis_state(request)
 
-    return RedirectResponse(url="/dashboard", status_code=303)
+    return RedirectResponse(url="/dashboard#movement-checker-section", status_code=303)
 
 
 @app.post("/sync-subjects", response_class=HTMLResponse)
@@ -2178,7 +2179,7 @@ async def export_results(request: Request):
 
     export_filename = request.session.get("latest_export_filename")
     if not export_filename:
-        return RedirectResponse(url="/dashboard", status_code=303)
+        return RedirectResponse(url="/dashboard#movement-checker-section", status_code=303)
 
     context = build_dashboard_context(request)
     return csv_download_response(
@@ -2195,7 +2196,7 @@ async def export_context_sentences(request: Request):
     context = build_dashboard_context(request)
 
     if not context["analysis_results"]:
-        return RedirectResponse(url="/dashboard", status_code=303)
+        return RedirectResponse(url="/dashboard#movement-checker-section", status_code=303)
 
     return csv_download_response(
         build_analysis_results_csv(context["analysis_results"]),
@@ -2211,7 +2212,7 @@ async def export_collocations(request: Request):
     context = build_dashboard_context(request)
 
     if not context["collocation_results"]:
-        return RedirectResponse(url="/dashboard", status_code=303)
+        return RedirectResponse(url="/dashboard#movement-checker-section", status_code=303)
 
     return csv_download_response(
         build_analysis_results_csv(context["collocation_results"]),
@@ -2227,7 +2228,7 @@ async def export_support_content(request: Request):
     context = build_dashboard_context(request)
 
     if not context["support_results"]:
-        return RedirectResponse(url="/dashboard", status_code=303)
+        return RedirectResponse(url="/dashboard#movement-checker-section", status_code=303)
 
     return csv_download_response(
         build_support_results_csv(context["support_results"]),

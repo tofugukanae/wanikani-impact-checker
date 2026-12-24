@@ -17,6 +17,8 @@ Titles and details are plain text; the page escapes them.
 Decisions by the editors:
 - An "allowed" meaning can be mentioned, but shouldn't be highlighted (2026-12-24).
 - No highlights in hints: a warning (2026-12-24).
+- No vocabulary highlights in kanji mnemonics, no kanji or vocabulary highlights in
+  radical mnemonics, no reading highlights in meaning mnemonics (2026-12-24).
 - The same word highlighted twice is a warning, but a radical or kanji that is
   in the item twice can be highlighted twice ("from dirt to dirt" for 鮭).
 - Japanese uses the wave dash 〜 (U+301C), not ～ (U+FF5E) or ~.
@@ -100,11 +102,31 @@ def check_field(store, record, key, markup, meanings, readings=None):
         rows += _reading_rows(record, text, marks, meanings, readings)
 
     if not is_hint:
+        rows += _wrong_tag_rows(record, key, marks)
         rows += _twice_rows(record, marks)
     rows += _style_rows(text)
     for row in rows:
         row["spans"] = style_rules.move_spans(row["spans"], origin)
     return rows or [_row("ok", "No problems found by the rule checks")]
+
+
+# --- Highlights that don't belong in this kind of text ----------------------
+
+
+def _wrong_tag_rows(record, key, marks):
+    """Decided 2026-12-24. Vocabulary explanations can have a reading highlight:
+    kana words and okurigana get their keyword there (<reading>girl</reading> (がる))."""
+    wrong = {"radical": ["kanji", "vocabulary"], "kanji": ["vocabulary"]}.get(record.subject_type, [])
+    if key == "meaning_mnemonic" and record.subject_type in ("radical", "kanji"):
+        wrong = wrong + ["reading"]
+    where = f"{record.subject_type} {'reading' if key == 'reading_mnemonic' else 'meaning'} mnemonic"
+    rows = []
+    for tag in wrong:
+        found = [m for m in marks if m.tag == tag]
+        if found:
+            rows.append(_row("warn", f"{tag.capitalize()} highlight in a {where}: {_list(m.text for m in found)}",
+                             "Remove the highlight, or change it to the right type.", found))
+    return rows
 
 
 # --- Highlighted meanings ---------------------------------------------------
