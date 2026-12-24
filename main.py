@@ -15,6 +15,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from sudachipy import dictionary, tokenizer as sudachi_tokenizer
 
 import content_checker as content_tab
+import context_rules
 import mnemonic_rules
 import notion_plan
 import notion_ticket
@@ -700,6 +701,20 @@ def analyze_new_content_text(text, log_words=False):
     result["hidden_not_on_wk"] = hidden
     result["positions"] = positions
     return result
+
+
+def context_tokens(text):
+    return sentence_check.tokenize(tokenizer_obj, text, sentence_check.MODE_C)
+
+
+def uses_later_words(record):
+    """Japanese text → True if it has WaniKani words from a later level than this item."""
+
+    def check(text):
+        result = analyze_new_content_text(text)
+        return bool(result) and any(s.level > record.level for s in result["vocabulary_items"] + result["kanji_items"])
+
+    return check
 
 
 def is_verb_like(parts_of_speech):
@@ -2313,6 +2328,21 @@ async def api_check_text(request: Request):
         "items": [item(s, "vocabulary") for s in result["vocabulary_items"]]
         + [item(s, "kanji") for s in result["kanji_items"]],
     }
+
+
+@app.post("/api/check-rows")
+async def api_check_rows(request: Request):
+    """Context sentence / collocation rules (context_rules.py).
+    Body: {"id", "kind": "sentences" | "collocations", "rows": [{"ja", "en", "pattern"}], "meanings"}.
+    Returns one list of results per row."""
+    if not is_logged_in(request):
+        return JSONResponse({"error": "Please log in again."}, status_code=401)
+    body = await request.json()
+    record = wk_data.store().get(body["id"]) if isinstance(body.get("id"), int) else None
+    if not record or body.get("kind") not in ("sentences", "collocations"):
+        return JSONResponse({"error": "Subject not found."}, status_code=404)
+    rows = [{key: str(row.get(key) or "")[:2000] for key in ("ja", "en", "pattern")} for row in (body.get("rows") or [])[:100]]
+    return {"rows": context_rules.check_rows(record, body["kind"], rows, context_tokens, uses_later_words(record), body.get("meanings"))}
 
 
 @app.post("/api/check-field")

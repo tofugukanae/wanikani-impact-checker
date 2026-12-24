@@ -754,6 +754,12 @@
   async function checkRows(rows, isColl) {
     clearFlags();
     let fixable = false;
+    // The guideline rules look at all rows together (order, the same text twice…).
+    let guideline = [], guidelineError = "";
+    try {
+      guideline = (await api("/api/check-rows", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: subject.id, kind: isColl ? "collocations" : "sentences", rows, meanings: chosenMeanings() }) })).rows;
+    } catch (error) { guidelineError = error.message; }
     for (const [i, r] of rows.entries()) {
       const out = el(`cc-s${i}`);
       if (!out) continue;
@@ -762,6 +768,9 @@
       try {
         const ja = r.ja, en = r.en || "";
         const result = await api("/api/check-text", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: ja, en, id: subject.id }) });
+        // The collocation rules have their own, stricter number rule.
+        if (isColl) result.style = result.style.filter((x) => !x.title.startsWith("Number in digits"));
+        result.style = [...(guideline[i] || []), ...result.style];
         const flagged = isColl ? result.untaught.filter((w) => w.reason !== "kana") : [];
         const notOnWk = isColl ? result.untaught.filter((w) => w.reason === "kana").map((w) => w.characters).join(", ") : "";
         const early = new Map(flagged.map((w) => [w.characters, w]));
@@ -777,7 +786,7 @@
         if (box("ja")?.value === ja) {
           addFlags(box("ja"), ja, [...laterMarks, ...result.style.filter((x) => x.field === "ja"), wave(ja)]);
           addFlags(box("en"), en, result.style.filter((x) => x.field === "en"));
-          if (isColl) addFlags(box("pattern"), r.pattern || "", [wave(r.pattern || "")]);
+          if (isColl) addFlags(box("pattern"), r.pattern || "", [wave(r.pattern || ""), ...result.style.filter((x) => x.field === "pattern")]);
         }
         const later = !isColl && result.items.some((w) => w.level > subject.level)
           ? `<div class="cc-warn">⚠ Uses words taught after level ${subject.level}. Use them only when needed, and place sentences like this last.</div>`
@@ -788,13 +797,13 @@
         // Sentences list their words in the right column, collocations here.
         const line = [isColl ? words.join(" · ") || "No WaniKani items found" : "", missing, notOnWk ? `<span class="cc-note">not on WK: ${esc(notOnWk)}</span>` : ""];
         out.innerHTML = line.filter(Boolean).join(" · ") + later + tilde +
-          result.style.map((s) => `<div class="cc-${s.kind}">${s.kind === "warn" ? "⚠" : "ℹ"} ${esc(s.title)}. ${esc(s.detail)}</div>`).join("");
+          result.style.map((s) => `<div class="cc-${s.kind}">${s.kind === "warn" ? "⚠" : "ℹ"} ${esc(s.title)}${/[.!?]$/.test(s.title) ? "" : "."} ${esc(s.detail)}</div>`).join("");
         if (!out.querySelector(".cc-warn")) out.insertAdjacentHTML("afterbegin", `<div class="cc-ok">✅ No warnings</div>`);
         if (tilde || result.style.some((s) => s.fix)) fixable = true;
       } catch (error) { out.textContent = error.message; }
     }
     if (!el("cc-msg")) return;
-    el("cc-msg").innerHTML = checkedMessage() + (fixable ? ` <button type="button" id="cc-fix">Fix quotes and tildes</button>` : "");
+    el("cc-msg").innerHTML = (guidelineError ? `<span class="cc-warn">⚠ The guideline rules couldn't be checked: ${esc(guidelineError)}</span>` : checkedMessage()) + (fixable ? ` <button type="button" id="cc-fix">Fix quotes and tildes</button>` : "");
     if (fixable) el("cc-fix").onclick = () => {
       rows.forEach((r) => {
         r.ja = waveDash(straight(r.ja || "")).replace(/~/g, "\u301C");

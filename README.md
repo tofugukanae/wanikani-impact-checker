@@ -33,6 +33,10 @@ Two tools for WaniKani editors:
     isn't found. "Copy for Notion" copies them as a table. For
     sentences, a column on the right lists the vocab and kanji used with
     their levels, and the words not on WaniKani; it is copied too.
+    The rules from the Context Sentences and Common Word Combinations guidelines
+    are checked too (context_rules.py): simple form and order of the sentences,
+    visible meanings in the translation, "/", commas, numbers, dates, "to …"…
+    To try them on all items: `./venv/bin/python tools/context_rules_report.py`.
   - Free text: the old Sentence checker. Paste Japanese text and see which
     WaniKani items it uses, and which words are not on WaniKani. It uses
     Sudachi to split words.
