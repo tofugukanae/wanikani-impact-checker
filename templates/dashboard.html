@@ -366,7 +366,7 @@
   <main>
     <section id="movement-checker-section" class="checker-section mc" {% if active_tab=='sentence' %}hidden{% endif %}>
       <h1>Level Movement Checker</h1>
-      <p class="mc-lead">Finds context sentences and support content that would use a subject before learners know it, after a level change.</p>
+      <p class="mc-lead">Finds context sentences, collocations, and support content that would use a subject before learners know it, after a level change.</p>
 
       <div class="mc-card">
         <div class="mc-step"><span class="mc-num">1</span> WaniKani data</div>
@@ -437,6 +437,8 @@
       <div class="mc-stats">
         <div class="mc-stat"><b>{{ analysis_results|length }}</b> context sentence matches
           <span class="mc-sub">of {{ analysis_candidate_count }} checked</span></div>
+        <div class="mc-stat"><b>{{ collocation_results|length }}</b> collocation matches
+          <span class="mc-sub">of {{ collocation_candidate_count }} checked</span></div>
         <div class="mc-stat"><b>{{ support_results|length }}</b> support content matches
           <span class="mc-sub">of {{ support_candidate_count }} checked</span></div>
         {% if blocking_error_count %}<div class="mc-stat mc-stat-warn"><b>{{ blocking_error_count }}</b> plan rows with errors
@@ -481,6 +483,46 @@
       </table>
       {% else %}
       <p class="mc-empty">✓ No context sentences use a moved subject too early.</p>
+      {% endif %}
+
+      <div class="mc-head">
+        <h2>Collocations</h2>
+        {% if collocation_results %}
+        <div class="mc-actions">
+          <button type="button" onclick="copyTableForNotion('collocation-results-table', 'collocation-copy-status')">Copy for Notion</button>
+          <form class="inline-form" action="/export-collocations" method="post">
+            <button type="submit">Export CSV</button>
+          </form>
+          <span id="collocation-copy-status" class="status-text"></span>
+        </div>
+        {% endif %}
+      </div>
+      {% if collocation_results %}
+      <table id="collocation-results-table" class="mc-table">
+        <colgroup>
+          <col style="width: 14%;" /><col style="width: 13%;" /><col style="width: 10%;" />
+          <col style="width: 33%;" /><col style="width: 30%;" />
+        </colgroup>
+        <thead>
+          <tr><th>Changed Item</th><th>Used In</th><th>Error Type</th><th>Collocation (JP)</th><th>Collocation (EN)</th></tr>
+        </thead>
+        <tbody>
+          {% for result in collocation_results %}
+          <tr>
+            <td class="mc-c">{{ result.changed_item_display }}</td>
+            <td class="mc-c">
+              {% if result.admin_url %}<a href="{{ result.admin_url }}" target="_blank" rel="noopener noreferrer">{{ result.used_in_display }}</a>
+              {% else %}{{ result.used_in_display }}{% endif %}
+            </td>
+            <td class="mc-c">{% if result.result_type == "newly_broken" %}<span class="mc-badge mc-new">NEW</span>{% elif result.result_type == "already_broken" %}<span class="mc-badge mc-old">EXISTING</span>{% else %}{{ result.result_type }}{% endif %}</td>
+            <td class="mc-ja">{{ result.sentence_ja_for_notion or result.sentence_ja or "" }}</td>
+            <td>{{ result.sentence_en }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <p class="mc-empty">✓ No collocations use a moved subject too early.</p>
       {% endif %}
 
       <div class="mc-head">

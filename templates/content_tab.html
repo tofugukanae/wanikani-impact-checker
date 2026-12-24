@@ -135,11 +135,17 @@
   .cc-spinner { flex: none; width: 20px; height: 20px; box-sizing: border-box; border: 2.5px solid var(--line-strong); border-top-color: var(--ink); border-radius: 50%; animation: cc-spin .8s linear infinite; }
   @keyframes cc-spin { to { transform: rotate(360deg); } }
   .cc-mline { display: flex; gap: 8px 14px; flex-wrap: wrap; align-items: center; border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; font-size: 13px; }
+  .cc-news { margin: 0 0 16px; padding: 10px 14px; background: #f1f5fb; border: 1px solid #d5e0f0; border-radius: 8px; font-size: 13.5px; line-height: 1.55; max-width: none; text-align: left; }
+  .cc-news summary { cursor: pointer; font-size: 13.5px; text-align: left; }
+  .cc-news li { text-align: left; }
+  .cc-news p { margin: 8px 0 0; }
+  .cc-news ul { margin: 6px 0 2px; padding-left: 20px; }
   .cc-fill { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0 0 8px; }
   .cc-fill button { min-width: 0; padding: 6px 11px; }
 </style>
 
 <h1 class="cc-title">Content Checker</h1>
+<div id="cc-guidelines"></div>
 
 <div class="cc-panel">
 <div class="cc-row">
@@ -177,6 +183,24 @@
   const TYPE_ORDER = ["meaning", "reading", "sentences", "collocations", "free"];
   const el = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+  // Guidelines edited after Check's rules were last updated (the server looks once a day).
+  fetch("/api/guideline-changes").then((r) => r.ok ? r.json() : null).then((data) => {
+    if (!data) return;
+    const link = (url, text) => `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(text)}</a>`;
+    const rows = data.changes.map((page) => {
+      const date = new Date(page.edited).toLocaleDateString("en-US", { month: "long", day: "numeric" });
+      const what = page.requests.length
+        ? `<ul>${page.requests.map((r) => `<li>${link(r.url, r.summary)}</li>`).join("")}</ul>`
+        : ` <span class="cc-sub">No change request found. It may be a small edit.</span>`;
+      return `<li>${link(page.url, page.title)}, edited ${date}.${what}</li>`;
+    }).join("");
+    const n = data.changes.length;
+    el("cc-guidelines").innerHTML = (n ? `<details class="cc-news"><summary>📘 <b>${n} guideline${n > 1 ? "s" : ""} changed</b> after the rules in Check were last updated</summary>
+      <p>Check may not know the new parts yet, so please read them. The 🤖 AI check already uses the new version.</p><ul>${rows}</ul></details>` : "") +
+      (data.error ? `<p class="cc-sub">Couldn't look for guideline changes. The app will try again in about an hour.</p>` : "");
+  }).catch(() => {});
+
   let subject = null;           // the loaded subject (from /api/subjects/<id>)
   let view = "colors";          // "colors" or "tags"
   let texts = {};               // field key → current markup (edited)

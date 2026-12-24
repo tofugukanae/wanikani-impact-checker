@@ -64,8 +64,11 @@ Two tools for WaniKani editors:
 - The AI check reads the guideline pages in Notion itself (guidelines.py), so a
   change reaches it within an hour.
 - The rule checks are code (mnemonic_rules.py, style_rules.py, context_rules.py),
-  so somebody has to change them. This lists the pages edited since the rules
-  were last compared with them (it needs `NOTION_TOKEN`):
+  so somebody has to change them. Once a day the app looks for guideline pages
+  edited since the rules were last compared with them, and shows them at the top
+  of the Content Checker, with the "Solved" entries from "Documentation: Change
+  Requests" that say what changed. The same list in the terminal (it needs
+  `NOTION_TOKEN`):
 
 ```bash
 ./venv/bin/python tools/guideline_changes.py

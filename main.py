@@ -17,6 +17,7 @@ from sudachipy import dictionary, tokenizer as sudachi_tokenizer
 import ai_check
 import content_checker as content_tab
 import context_rules
+import guidelines
 import mnemonic_rules
 import notion_plan
 import notion_ticket
@@ -958,7 +959,7 @@ def run_basic_analysis(candidates, movement_level_map):
     vocabulary_match_keys = set()
 
     vocabulary_subjects = visible_subjects(
-        wk_data.store().of_type("vocabulary")
+        wk_data.store().of_type("vocabulary", "kana_vocabulary")
     )
 
     for candidate in sort_candidates_by_match_priority(candidates):
@@ -1081,7 +1082,7 @@ def run_support_content_analysis(candidates, movement_level_map):
     )
 
     subjects = visible_subjects(
-        wk_data.store().of_type("vocabulary", "kanji")
+        wk_data.store().of_type("vocabulary", "kana_vocabulary", "kanji")
     )
 
     for candidate in sort_candidates_by_match_priority(candidates):
@@ -1155,16 +1156,6 @@ def run_support_content_analysis(candidates, movement_level_map):
 
     return results
 
-
-@app.get("/", response_class=HTMLResponse)
-async def login_page(request: Request):
-    return templates.TemplateResponse(
-        "login.html",
-        {
-            "request": request,
-            "error": None,
-        },
-    )
 
 def build_analysis_results_csv(results):
     output = StringIO()
@@ -1304,216 +1295,29 @@ def pick_row_value(row, *fieldnames):
     return ""
 
 
-def resolve_collocation_subject(subject_id_raw, used_in_item, used_in_level_raw):
-    subject_id = None
+def get_collocations_by_subject_id():
+    """Every collocation in the WaniKani data: {subject_id: [row, …]}."""
+    collocations = {}
 
-    if subject_id_raw:
-        try:
-            subject_id = int(subject_id_raw)
-        except ValueError:
-            return None, None, "invalid_subject_id", "subject_id must be an integer."
+    for subject in visible_subjects(wk_data.store().of_type("vocabulary", "kana_vocabulary")):
+        patterns = subject.payload.get("data", {}).get("patterns_of_use") or []
+        rows = [
+            {
+                # The position is the id: the data has no collocation ids.
+                "collocation_id": f"{pattern_index}-{index}",
+                "pattern_of_use": (pattern.get("name") or "").strip(),
+                "japanese": japanese,
+                "english": (collocation.get("english") or "").strip(),
+            }
+            for pattern_index, pattern in enumerate(patterns, start=1)
+            for index, collocation in enumerate(pattern.get("collocations") or [], start=1)
+            if (japanese := (collocation.get("japanese") or "").strip())
+        ]
 
-        subject = get_visible_subject_by_id(subject_id)
+        if rows:
+            collocations[subject.subject_id] = rows
 
-        if not subject:
-            return subject_id, None, "not_found", "No matching subject was found in the local WaniKani data."
-
-        return subject_id, subject, "ok", ""
-
-    if not used_in_item:
-        return None, None, "missing_field", "Either subject_id or used_in_item is required."
-
-    subjects = wk_data.store().find(used_in_item, "vocabulary")
-
-    if used_in_level_raw:
-        try:
-            used_in_level = int(used_in_level_raw)
-        except ValueError:
-            return None, None, "invalid_level", "used_in_level must be an integer."
-
-        subjects = [subject for subject in subjects if subject.level == used_in_level]
-
-    subject = next((subject for subject in subjects if not is_hidden_subject(subject)), None)
-
-    if not subject:
-        return None, None, "not_found", "No matching used_in_item was found in the local WaniKani data."
-
-    return subject.subject_id, subject, "ok", ""
-
-
-def resolve_changed_subject(changed_item):
-    if not changed_item:
-        return None
-
-    return get_visible_subject_by_characters(changed_item, "vocabulary")
-
-
-def parse_level(raw_value):
-    try:
-        return int(raw_value)
-    except (TypeError, ValueError):
-        return None
-
-
-def validate_collocations_csv_text(text: str):
-    parse_start = time.perf_counter()
-    reader = csv.DictReader(StringIO(text))
-    headers = reader.fieldnames or []
-    parsed_rows = list(reader)
-    log_timing(
-        "CSV parsing time",
-        parse_start,
-        csv_type="collocations",
-        rows=len(parsed_rows),
-        headers=len(headers),
-    )
-
-    validation_start = time.perf_counter()
-    has_subject_ref = "subject_id" in headers
-    has_japanese = "japanese" in headers
-    has_english = "english" in headers
-    missing_headers = []
-
-    if not has_subject_ref:
-        missing_headers.append("subject_id")
-
-    if not has_japanese:
-        missing_headers.append("japanese")
-
-    if not has_english:
-        missing_headers.append("english")
-
-    rows = []
-    collocations_by_subject_id = {}
-    blocking_error_count = 0
-    total_row_count = 0
-    valid_row_count = 0
-
-    if missing_headers:
-        log_timing(
-            "validation time",
-            validation_start,
-            csv_type="collocations",
-            rows=0,
-            blocking_errors=1,
-        )
-        return {
-            "headers": headers,
-            "missing_headers": missing_headers,
-            "rows": [],
-            "collocations_by_subject_id": {},
-            "total_row_count": 0,
-            "valid_row_count": 0,
-            "blocking_error_count": 1,
-        }
-
-    for index, row in enumerate(parsed_rows, start=2):
-        total_row_count += 1
-        status = "ok"
-        message = ""
-        subject_id_raw = pick_row_value(row, "subject_id")
-        japanese = pick_row_value(row, "japanese")
-        english = pick_row_value(row, "english")
-        pattern_of_use = pick_row_value(row, "pattern_of_use")
-        collocation_id = pick_row_value(row, "id")
-        subject_id = None
-
-        if not subject_id_raw or not japanese:
-            status = "missing_field"
-            message = "subject_id and japanese are required."
-        else:
-            try:
-                subject_id = int(subject_id_raw)
-            except ValueError:
-                status = "invalid_subject_id"
-                message = "subject_id must be an integer."
-
-        if status == "ok":
-            valid_row_count += 1
-            collocations_by_subject_id.setdefault(subject_id, []).append(
-                {
-                    "line_number": index,
-                    "collocation_id": collocation_id,
-                    "subject_id": subject_id,
-                    "subject_id_raw": subject_id_raw,
-                    "pattern_of_use": pattern_of_use,
-                    "japanese": japanese,
-                    "english": english,
-                }
-            )
-
-        if status in {"missing_field", "invalid_subject_id"}:
-            blocking_error_count += 1
-
-        if len(rows) < VALIDATION_DETAIL_ROW_LIMIT:
-            rows.append(
-                {
-                    "line_number": index,
-                    "collocation_id": collocation_id,
-                    "subject_id": subject_id,
-                    "subject_id_raw": subject_id_raw,
-                    "used_in_item": "",
-                    "used_in_level_raw": "",
-                    "changed_item": "",
-                    "changed_subject_id": None,
-                    "old_level": "",
-                    "new_level": "",
-                    "subject_characters": "",
-                    "subject_level": "",
-                    "pattern_of_use": pattern_of_use,
-                    "japanese": japanese,
-                    "english": english,
-                    "status": status,
-                    "message": message,
-                }
-            )
-
-    result = {
-        "headers": headers,
-        "missing_headers": [],
-        "rows": rows,
-        "collocations_by_subject_id": collocations_by_subject_id,
-        "total_row_count": total_row_count,
-        "valid_row_count": valid_row_count,
-        "blocking_error_count": blocking_error_count,
-    }
-    log_timing(
-        "validation time",
-        validation_start,
-        csv_type="collocations",
-        rows=total_row_count,
-        blocking_errors=blocking_error_count,
-    )
-    return result
-
-def collocation_matches_subject(
-    collocation_ja: str,
-    subject,
-    vocabulary_subjects,
-    token_surfaces,
-    token_dictionary_forms,
-):
-    characters = subject.characters or ""
-
-    if not characters:
-        return None
-
-    if characters in collocation_ja:
-        if sentence_has_longer_competing_match(
-            collocation_ja,
-            characters,
-            vocabulary_subjects,
-        ):
-            return None
-        return "exact_substring_longest"
-
-    if characters in token_surfaces:
-        return "sudachi_surface"
-
-    if characters in token_dictionary_forms:
-        return "sudachi_dictionary_form"
-
-    return None
+    return collocations
 
 
 def get_cached_collocation_token_sets(collocation_ja, token_cache):
@@ -1543,6 +1347,11 @@ def collocation_matches_candidate(
     changed_characters = candidate_info["changed_characters"]
 
     if not changed_characters:
+        return None
+
+    # Only the kana ending of a word changes (食べる → 食べます), so its kanji must
+    # be in the text. This skips the slow word analysis for most collocations.
+    if any(char not in collocation_ja for char in re.findall(r"[\u3400-\u9fff]", changed_characters)):
         return None
 
     if candidate_subject and subject_type == "vocabulary":
@@ -1607,7 +1416,7 @@ def run_collocation_analysis(collocations_by_subject_id, movement_candidates, mo
     token_cache = {}
 
     vocabulary_subjects = visible_subjects(
-        wk_data.store().of_type("vocabulary")
+        wk_data.store().of_type("vocabulary", "kana_vocabulary")
     )
     subject_ids = list(collocations_by_subject_id.keys())
     used_in_subjects = {}
@@ -1721,7 +1530,7 @@ def run_collocation_analysis(collocations_by_subject_id, movement_candidates, mo
                 changed_characters = candidate_info["changed_characters"]
                 match_key = (
                     "collocation",
-                    row["collocation_id"] or row["line_number"],
+                    row["collocation_id"],
                     used_in_subject_id,
                     changed_characters,
                 )
@@ -1789,7 +1598,6 @@ def is_logged_in(request: Request) -> bool:
 def new_session_state():
     return {
         "movement": None,
-        "collocations": None,
         "content_checker": {
             "input_text": "",
             "result": None,
@@ -1849,40 +1657,26 @@ def build_dashboard_context(request, sync_message=None, sync_error=None, active_
         "analysis_results_tsv": "",
         "support_candidate_count": 0,
         "support_results": [],
-        "collocations_uploaded_filename": None,
-        "collocations_headers": [],
-        "collocations_missing_headers": [],
-        "collocations_validated_rows": [],
-        "collocations_total_row_count": 0,
-        "collocations_valid_row_count": 0,
-        "collocations_validation_detail_limit": VALIDATION_DETAIL_ROW_LIMIT,
-        "collocations_validation_omitted_count": 0,
-        "collocations_blocking_error_count": 0,
-        "collocation_error": None,
+        "collocation_candidate_count": 0,
         "collocation_results": [],
-        "collocation_result_count": 0,
         "sync_message": sync_message,
         "sync_error": sync_error,
         "last_subject_sync": get_last_subject_sync_display(),
-        "movement_candidate_count": 0,
         "active_tab": active_tab,
         "input_text": content_checker_state["input_text"],
         "result": content_checker_state["result"],
         "has_current_results": any([
             state.get("movement"),
-            state.get("collocations"),
             content_checker_state.get("input_text"),
         ]),
     }
 
     movement_state = state.get("movement")
-    movement_level_map = {}
-    movement_collocation_candidates = []
 
     if movement_state:
         validation = movement_state["validation"]
         analysis_candidates = get_context_candidates(validation["rows"])
-        movement_collocation_candidates = get_collocation_candidates(validation["rows"])
+        collocation_candidates = get_collocation_candidates(validation["rows"])
         support_candidates = get_support_candidates(validation["rows"])
         movement_candidates = get_support_candidates(validation["rows"])
         movement_level_map = build_movement_level_map(movement_candidates)
@@ -1909,6 +1703,21 @@ def build_dashboard_context(request, sync_message=None, sync_error=None, active_
             results=len(support_results),
         )
 
+        collocation_analysis_start = time.perf_counter()
+        collocation_results = sort_results_for_display(
+            run_collocation_analysis(
+                get_collocations_by_subject_id(),
+                collocation_candidates,
+                movement_level_map,
+            )
+        )
+        log_timing(
+            "collocation analysis time",
+            collocation_analysis_start,
+            candidates=len(collocation_candidates),
+            results=len(collocation_results),
+        )
+
         context.update({
             "uploaded_filename": movement_state["filename"],
             "plan_source": movement_state.get("source", "csv"),
@@ -1923,56 +1732,8 @@ def build_dashboard_context(request, sync_message=None, sync_error=None, active_
             "analysis_results_tsv": build_analysis_results_tsv(analysis_results),
             "support_candidate_count": len(support_candidates),
             "support_results": support_results,
-            "movement_candidate_count": len(movement_collocation_candidates),
-        })
-
-    collocation_state = state.get("collocations")
-
-    if collocation_state:
-        validation = collocation_state["validation"]
-        collocation_error = None
-        collocation_results = []
-        collocations_by_subject_id = validation.get("collocations_by_subject_id", {})
-        collocation_rows = validation["rows"]
-        collocation_total_row_count = validation.get("total_row_count", len(collocation_rows))
-        collocation_valid_row_count = validation.get("valid_row_count", 0)
-        collocation_visible_rows = collocation_rows[:VALIDATION_DETAIL_ROW_LIMIT]
-        collocation_omitted_count = max(
-            0,
-            collocation_total_row_count - len(collocation_visible_rows),
-        )
-
-        if not movement_collocation_candidates:
-            collocation_error = "Upload a level change CSV first, then upload the collocations CSV."
-        else:
-            collocation_analysis_start = time.perf_counter()
-            collocation_results = sort_results_for_display(
-                run_collocation_analysis(
-                    collocations_by_subject_id,
-                    movement_collocation_candidates,
-                    movement_level_map,
-                )
-            )
-            log_timing(
-                "collocation analysis time",
-                collocation_analysis_start,
-                candidates=len(movement_collocation_candidates),
-                rows=len(validation["rows"]),
-                results=len(collocation_results),
-            )
-
-        context.update({
-            "collocations_uploaded_filename": collocation_state["filename"],
-            "collocations_headers": validation["headers"],
-            "collocations_missing_headers": validation["missing_headers"],
-            "collocations_validated_rows": collocation_visible_rows,
-            "collocations_total_row_count": collocation_total_row_count,
-            "collocations_valid_row_count": collocation_valid_row_count,
-            "collocations_validation_omitted_count": collocation_omitted_count,
-            "collocations_blocking_error_count": validation["blocking_error_count"],
-            "collocation_error": collocation_error,
+            "collocation_candidate_count": len(collocation_candidates),
             "collocation_results": collocation_results,
-            "collocation_result_count": len(collocation_results),
         })
 
     return context
@@ -2018,7 +1779,7 @@ async def login(request: Request, password: str = Form(...)):
         "login.html",
         {
             "request": request,
-            "error": "Wrong password",
+            "error": "That password isn't right. Please try again.",
         },
         status_code=400,
     )
@@ -2060,32 +1821,6 @@ async def analyze_content_checker(request: Request, input_text: str = Form("")):
         "POST /content-checker/analyze",
         active_tab="sentence",
     )
-
-
-# UI handler for collocation CSV upload
-@app.post("/upload-collocations-ui", response_class=HTMLResponse)
-async def upload_collocations_ui(request: Request, file: UploadFile = File(...)):
-    upload_start = time.perf_counter()
-
-    if not is_logged_in(request):
-        return RedirectResponse(url="/", status_code=303)
-
-    content = await file.read()
-    text = content.decode("utf-8-sig", errors="replace")
-    validation = validate_collocations_csv_text(text)
-    get_session_analysis_state(request)["collocations"] = {
-        "filename": file.filename,
-        "validation": validation,
-    }
-
-    response = render_dashboard_response(request, "POST /upload-collocations-ui")
-    log_timing(
-        "total upload request time",
-        upload_start,
-        route="POST /upload-collocations-ui",
-        filename=file.filename,
-    )
-    return response
 
 
 @app.post("/upload", response_class=HTMLResponse)
@@ -2386,6 +2121,14 @@ async def api_check_field(request: Request):
             rows.append({"kind": "note", "title": "The sound keywords aren't checked yet",
                          "detail": "The Sound Keywords database is still loading, or couldn't be read. Try again in a minute.", "spans": []})
     return {"rows": rows, "keywords": keywords}
+
+
+@app.get("/api/guideline-changes")
+async def api_guideline_changes(request: Request):
+    """Guidelines edited after the rule checks were last updated (looked up once a day)."""
+    if not is_logged_in(request):
+        return JSONResponse({"error": "Please log in again."}, status_code=401)
+    return await run_in_threadpool(guidelines.changes)
 
 
 @app.post("/api/ai-check")
